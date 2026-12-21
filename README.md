@@ -17,7 +17,7 @@ The scripts in [`bin/`](bin/) are for those moments, and for sending the evidenc
 | [`restore-usb-controller.sh`](#restore-the-usb-controller) | Every device on the hub has stopped | It resets the main USB controller, with `sudo` |
 | [`collect-usb-ticket-files.sh`](#collect-files-for-system76-support) | System76 support needs the logs | Nothing; it writes one folder and one archive |
 
-The owner runs each script by hand, in a terminal. [`tests/`](tests/) holds tests that run the scripts against stand-in commands, so that no test restarts the audio services or resets the controller. What belongs to the one laptop and its owner, such as the account of each failure, is in a folder named `private/`, which git leaves out, so it reaches no remote such as GitHub ([Configure](#configure)).
+The owner runs each script by hand, in a terminal. [`lib/`](lib/) holds the two parts of `fix-audio.sh` that are files of their own, which that script reads in when it runs. [`tests/`](tests/) holds tests that run the scripts against stand-in commands, so that no test restarts the audio services or resets the controller. What belongs to the one laptop and its owner, such as the account of each failure, is in a folder named `private/`, which git leaves out, so it reaches no remote such as GitHub ([Configure](#configure)).
 
 ## Table of Contents
 
@@ -44,6 +44,7 @@ The owner runs each script by hand, in a terminal. [`tests/`](tests/) holds test
 - [Lint & Test](#lint--test)
 - [Development](#development)
   - [Layout](#layout)
+  - [The Files of fix-audio.sh](#the-files-of-fix-audiosh)
   - [Conventions of the Scripts](#conventions-of-the-scripts)
   - [How the Tests Keep Clear of the Laptop](#how-the-tests-keep-clear-of-the-laptop)
 
@@ -69,7 +70,7 @@ The scripts use these, all of which this laptop has:
 The tests need three more:
 
 - **Node.js** 24 or later, the JavaScript runtime. The tests use its built-in test runner, `node --test`, and no package from npm.
-- **ShellCheck**, an outside lint tool for shell scripts (<https://www.shellcheck.net/>). Without it, the tests skip the lint and say so.
+- **ShellCheck** 0.8.0 or later, an outside lint tool for shell scripts (<https://www.shellcheck.net/>). Version 0.8.0 is the first that reads the setting `external-sources` from `.shellcheckrc`, this folder's file of settings for ShellCheck. Without ShellCheck, the tests skip the lint and say so.
 - **Git**, the version-control tool, for the tests of `.gitignore`, the file in which git reads what to leave out. Without it, those tests are skipped and say so.
 
 ---
@@ -98,6 +99,8 @@ It needs no password, and it refuses to run with `sudo`. In order, it:
 4. Lists the apps to close completely and open again. An app that was connected to the audio services before the restart has lost every microphone until then. The list leaves out the programs of the desktop and of the audio services, which find the audio services again by themselves, and it marks each app that had a microphone open. When the audio services gave no list before the restart, the script says so, and says to close and reopen each app that uses a microphone.
 
 Steps 2 to 4 run whatever the check before the restart finds, so the script restarts the audio services even when Yeti-Boosted already works. [`--log-only`](#options-and-exit-status-of-fix-audiosh) runs the check without the restart.
+
+The script reads two parts of itself in from the `lib/` folder beside the `bin/` folder it is in ([The Files of fix-audio.sh](#the-files-of-fix-audiosh)). So it runs from any folder and through a link to it, and a copy of its one file, put elsewhere without `lib/`, does not run.
 
 #### What the Check Looks For
 
@@ -144,8 +147,10 @@ When the kernel log gives no answer within its [time limit](#time-limits), the s
 | Exit status | Meaning |
 | --- | --- |
 | 0 | After the restart, Yeti-Boosted picks up sound from the Yeti X and is the default microphone. Or `--log-only` or `--help` ran |
-| 1 | The log could not be saved, the restart command failed or passed its time limit, the check after the restart did not pass, or Yeti-Boosted could not be made the default microphone |
+| 1 | The script's parts could not be read, the log could not be saved, the restart command failed or passed its time limit, the check after the restart did not pass, or Yeti-Boosted could not be made the default microphone |
 | 2 | An unknown option, an argument that is not an option, or the script was run with `sudo` |
+
+The script's parts could not be read when `fix-audio-check.sh` or `fix-audio-usb.sh` is missing from the `lib/` folder beside the script's `bin/` folder, or cannot be read there. The shell then names the file, and the script prints `fix-audio.sh could not read its other parts, which are in the lib/ folder beside its bin/ folder.` and `Nothing was saved, restarted or changed.`, all on standard error. The script reads its parts after its options, so `--help` prints the help without them, and a wrong use still ends with exit status 2.
 
 The log could not be saved when its folder or file cannot be made, or when a log of the same name exists, which takes two runs started in the same second.
 
@@ -329,11 +334,11 @@ The files hold lines from the system log, which carry the computer's name, and a
 No test restarts the audio services, asks for `sudo` or resets the controller: each runs a script against stand-in commands, as [How the Tests Keep Clear of the Laptop](#how-the-tests-keep-clear-of-the-laptop) describes. Run them from this folder:
 
 ```bash
-node --test tests/*.test.js                 # every test, with the shell lint among them
-shellcheck bin/*.sh tests/stand-ins/*.sh    # the shell lint alone
+node --test tests/*.test.js                          # every test, with the shell lint among them
+shellcheck bin/*.sh lib/*.sh tests/stand-ins/*.sh    # the shell lint alone
 ```
 
-The tests check each script's exit status, what it prints, the commands it would have run and the files it saves. `tests/shell-lint.test.js` checks that every script in `bin/` and `tests/stand-ins/` parses (`bash -n`) and passes ShellCheck with no finding. `tests/gitignore.test.js` checks that git leaves the private files out. One test takes 5 seconds: it waits for `fix-audio.sh` to stop, at its 5-second limit, a stand-in `lsusb -t` that gives no answer for 60 seconds.
+The tests check each script's exit status, what it prints, the commands it would have run and the files it saves. `tests/shell-lint.test.js` checks that every `.sh` file in `bin/`, `lib/` and `tests/stand-ins/` parses (`bash -n`) and passes ShellCheck with no finding. ShellCheck reads its settings from `.shellcheckrc`, which has it follow `bin/fix-audio.sh` into the two parts that script reads in. `tests/file-length.test.js` checks that no `.sh` or `.js` file under `bin/`, `lib/` or `tests/` has more than 500 lines of code ([Conventions of the Scripts](#conventions-of-the-scripts)). `tests/gitignore.test.js` checks that git leaves the private files out. One test takes 5 seconds: it waits for `fix-audio.sh` to stop, at its 5-second limit, a stand-in `lsusb -t` that gives no answer for 60 seconds.
 
 The JavaScript in `tests/` is in the default format of Prettier, an outside code formatter (<https://prettier.io/>), and this README passes markdownlint, an outside lint tool for Markdown (<https://github.com/DavidAnson/markdownlint>), under LP Ranger's rules. This folder installs no tools, so both checks need the tools from elsewhere, such as the copies that LP Ranger, another of the owner's projects, installs:
 
@@ -352,11 +357,15 @@ node "$lp_ranger/node_modules/markdownlint-cli2/markdownlint-cli2-bin.mjs" --con
 ```text
 local-hardware-diagnostic/
 ├── .gitignore                           # Leaves private/ out of git
+├── .shellcheckrc                        # ShellCheck's settings: follow a script into its parts
 ├── README.md
 ├── bin/
 │   ├── collect-usb-ticket-files.sh      # Gathers logs and details for a System76 ticket
 │   ├── fix-audio.sh                     # Restarts the audio services and checks the Yeti X
 │   └── restore-usb-controller.sh        # Resets the main USB controller
+├── lib/                                 # The parts of fix-audio.sh that are files of their own
+│   ├── fix-audio-check.sh               # The check of Yeti-Boosted and its wording
+│   └── fix-audio-usb.sh                 # The list of USB devices and the USB report
 ├── private/                             # The one laptop's own files, which git leaves out
 │   ├── collect-usb-ticket-files.conf    # The setting LOGS_SINCE
 │   ├── ticket-account.txt               # The owner's account of the failures
@@ -366,7 +375,8 @@ local-hardware-diagnostic/
 │   └── ticket-account.txt
 └── tests/
     ├── collect-usb-ticket-files.test.js # collect-usb-ticket-files.sh: its settings and the account
-    ├── fix-audio.test.js                # fix-audio.sh: options, the repair, the log
+    ├── file-length.test.js              # That no file has more than 500 lines of code
+    ├── fix-audio.test.js                # fix-audio.sh: options, its parts, the repair, the log
     ├── fix-audio-usb-report.test.js     # fix-audio.sh: what it says about USB
     ├── gitignore.test.js                # That git leaves the private files out
     ├── restore-usb-controller.test.js   # restore-usb-controller.sh
@@ -379,6 +389,22 @@ local-hardware-diagnostic/
         └── commands.sh                  # Plays every command a test keeps from the laptop
 ```
 
+### The Files of fix-audio.sh
+
+`fix-audio.sh` is in three files, so that each has no more than 500 lines of code ([Conventions of the Scripts](#conventions-of-the-scripts)): the script in `bin/`, and two parts in `lib/` that it reads in when it runs.
+
+| File | What it holds |
+| --- | --- |
+| `bin/fix-audio.sh` | The help, every constant, the time limits, the log, and the run itself: the restart, what the script says when the check does not pass, the choice of the default microphone, the list of apps to reopen, and `main` |
+| `lib/fix-audio-check.sh` | The check of Yeti-Boosted: listening to a microphone, finding what feeds Yeti-Boosted, the one word for what the check finds, and the sentences that explain it |
+| `lib/fix-audio-usb.sh` | The list of USB devices, and the [USB report](#the-usb-report) made from the kernel's messages |
+
+`main` reads the options, refuses a wrong use, and only then reads the parts in with `source`, through the function `load_parts`. That function finds `lib/` beside the `bin/` folder the script's file is in, following a link to that file with `readlink -f`, so the working folder and the path the script was run by make no difference. When a part cannot be read, `main` ends with exit status 1 before anything is saved or restarted.
+
+A part only declares functions. It runs no command when it is read in, and it declares no constant: every constant is at the top of `bin/fix-audio.sh`. A part's functions use those constants and that script's function `bounded`, so they work only once that script has read them in.
+
+`.shellcheckrc` holds two settings for ShellCheck. `external-sources=true` lets it open a file that a script reads in with `source`, and `source-path=SCRIPTDIR` has it look for that file from the folder of the script it is checking. A comment above each `source` line in `load_parts` gives the part's path from `bin/`. With these, ShellCheck counts a constant that `bin/fix-audio.sh` declares and only a part uses, such as `YETI_USB_ID`, as used.
+
 ### Conventions of the Scripts
 
 `fix-audio.sh` and `restore-usb-controller.sh` share these, and a new script follows them:
@@ -387,8 +413,9 @@ local-hardware-diagnostic/
 - **Exit status 0, 1 or 2.** 0 when the script did its work or had none to do, 1 when it could not, and 2 for a wrong use: an unknown option, or a run with `sudo`. Messages about a wrong use go to standard error.
 - **A command that reads a USB device has a time limit**, because a USB device that does not answer makes such a command wait.
 - **Records go under `~/logs/`**, in a folder for their kind, in files named for the date and time.
-- **`main` runs only when the script is run.** Read in with `source`, the file runs no command. A test checks this for `fix-audio.sh`.
+- **`main` runs only when the script is run.** Read in with `source`, the file runs no command. A test checks this for `fix-audio.sh` and for each of its parts in `lib/`.
 - **Each script passes ShellCheck with no finding, and has tests** that run it against stand-in commands.
+- **No file has more than 500 lines of code**, which are the lines that are neither blank nor wholly a comment. This is LP Ranger's limit, and it holds for every `.sh` and `.js` file under `bin/`, `lib/` and `tests/`. A script that would pass it keeps its `main` in `bin/` and moves a set of its functions into a file in `lib/`, named for the script, as [The Files of fix-audio.sh](#the-files-of-fix-audiosh) describes. Code is never packed into fewer lines to fit. `tests/file-length.test.js` checks the limit.
 
 `collect-usb-ticket-files.sh` differs: it takes no options, gives its commands no time limit and writes to the home folder. It runs when it is read in, having no `main`. Its tests cover how it reads its settings and the account, and not what it picks out of the logs.
 
@@ -405,6 +432,8 @@ The scripts restart the owner's audio services and reset a USB controller, so a 
 The script runs with a `PATH` of `stub/` and `real/` and nothing else. A command that is in neither is not found, and the script fails where the test can see it. In every sandbox the clock reads 2026-03-14 13:05:44 UTC, a made-up moment, so the names of the files a script saves are the same in each run. Every sandbox is removed when the test process exits.
 
 The tests of `fix-audio.sh` describe the audio services twice, as two scenes: one for before the restart and one for after it (`tests/helpers/audio-scene.js`). The stand-in for `systemctl` moves a run from the first scene to the second only when it is given exactly the restart command of step 2. Every run that helper makes fails its test if the script ran `sudo`.
+
+`fix-audio.sh` looks for `lib/` beside its own `bin/` folder. Its tests run the script where it is, so it reads its real parts, which only declare functions. One test runs it by a bare file name, through a link in the sandbox's folder, and two run a copy of its one file, in a `bin/` folder inside the sandbox with no `lib/` beside it.
 
 `collect-usb-ticket-files.sh` looks for `private/` beside its own `bin/` folder. So its tests run a copy of the script, in a `project/bin/` folder inside the sandbox, with a made-up `project/private/` beside it, and the owner's own `private/` is never read.
 

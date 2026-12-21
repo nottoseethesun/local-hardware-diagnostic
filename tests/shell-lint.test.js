@@ -5,13 +5,16 @@
  * @description That every shell script in this project parses and passes
  *   ShellCheck, the outside lint tool for shell scripts
  *   (<https://www.shellcheck.net/>), with no finding. The scripts in
- *   `bin/` are run by hand when the laptop's USB or audio has failed,
- *   which is no moment to meet a quoting mistake, and the stand-in in
- *   `tests/stand-ins/` decides what every other test sees. Each script
- *   is checked twice: `bash -n` reads it without running it, and
- *   `shellcheck` lints it. A machine without ShellCheck skips the second
- *   check and says so; this project's rule is that it stays clean, so
- *   install it before changing a script.
+ *   `bin/`, and the parts of them in `lib/`, are run by hand when the
+ *   laptop's USB or audio has failed, which is no moment to meet a
+ *   quoting mistake, and the stand-in in `tests/stand-ins/` decides what
+ *   every other test sees. Each script is checked twice: `bash -n` reads
+ *   it without running it, and `shellcheck` lints it. `.shellcheckrc`
+ *   lets ShellCheck follow a script into the parts it reads in, so that
+ *   a constant one file declares and another uses counts as used. A
+ *   machine without ShellCheck skips the second check and says so; this
+ *   project's rule is that it stays clean, so install it before changing
+ *   a script.
  */
 
 const { describe, it } = require("node:test");
@@ -21,7 +24,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 /** The folders whose `.sh` files are checked. */
-const FOLDERS = ["bin", path.join("tests", "stand-ins")];
+const FOLDERS = ["bin", "lib", path.join("tests", "stand-ins")];
 
 /** This project's folder. */
 const ROOT = path.join(__dirname, "..");

@@ -51,6 +51,10 @@
 #
 #   bash ~/code/local-hardware-diagnostic/bin/fix-audio.sh
 #
+# The script reads its two other parts, fix-audio-check.sh and
+# fix-audio-usb.sh, from the lib/ folder beside the bin/ folder it is in,
+# so the two folders must stay together.
+#
 # Options:
 #   --log-only  Save the log and say what it shows. Restart nothing and
 #               change no setting.
@@ -59,8 +63,8 @@
 # Exit codes:
 #   0  Yeti-Boosted picks up sound from the Yeti X and is the default
 #      microphone, or --log-only or --help ran.
-#   1  The log could not be saved, the restart failed, or Yeti-Boosted
-#      still does not work.
+#   1  The script's other parts could not be read, the log could not be
+#      saved, the restart failed, or Yeti-Boosted still does not work.
 #   2  An unknown option, or it was run with sudo.
 
 set -u
@@ -174,28 +178,6 @@ logged_messages() {
   logged "${JOURNAL_LIMIT_SECONDS}" journalctl --user "${units[@]}" --since "$1" -o short-iso --no-pager
 }
 
-# Prints the USB devices the system lists, one a line: port, ID
-# (vendor:product) and name, separated by tabs. It reads the device
-# manager's records, which answer even when a device itself does not.
-# Fails when the device manager gives no answer.
-usb_devices() {
-  local records
-  records="$(bounded "${QUERY_LIMIT_SECONDS}" udevadm info --export-db 2> /dev/null)" || return 1
-  printf '%s\n' "${records}" | awk '
-    BEGIN { RS = ""; FS = "\n" }
-    /E: DEVTYPE=usb_device/ {
-      port = ""; vendor = ""; product = ""; name = ""
-      for (i = 1; i <= NF; i++) {
-        if ($i ~ /^P: /) { port = $i; sub(/.*\//, "", port) }
-        else if ($i ~ /^E: ID_VENDOR_ID=/) vendor = substr($i, 17)
-        else if ($i ~ /^E: ID_MODEL_ID=/) product = substr($i, 16)
-        else if ($i ~ /^E: ID_MODEL=/) name = substr($i, 13)
-      }
-      gsub(/_/, " ", name)
-      printf "%s\t%s:%s\t%s\n", port, vendor, product, name
-    }' | sort -V
-}
-
 # Prints "program<TAB>name" for each entry in one of the audio services'
 # lists: "clients" for every program connected to them, "source-outputs"
 # for every stream that has a microphone open. Fails when the audio
@@ -234,315 +216,6 @@ app_lines() {
         if (app in recording) text = text ", which had a microphone open"
         print text
       }
-    }'
-}
-
-# Listens to one microphone for LISTEN_SECONDS and prints what it heard:
-# "nodata" when no sound data arrived, "silent" when every sample was
-# zero, or "sound <loudest> <average>", both levels in decibels below the
-# loudest possible. The samples go straight into the sums; none is kept.
-listen() {
-  bounded "${LISTEN_SECONDS}" parec --device="$1" --raw \
-    --format=float32le --rate=48000 --channels=1 --latency-msec=50 \
-    --client-name=fix-audio.sh --stream-name="level check" 2> /dev/null \
-    | od -An -v -tf4 \
-    | awk '
-        {
-          for (i = 1; i <= NF; i++) {
-            if ($i !~ /^-?[0-9]/) continue
-            sample = $i < 0 ? -$i : $i
-            if (sample > loudest) loudest = sample
-            squares += sample * sample
-            samples++
-          }
-        }
-        END {
-          if (samples == 0) { print "nodata"; exit }
-          if (loudest == 0) { print "silent"; exit }
-          printf "sound %.1f %.1f\n", 20 * log(loudest) / log(10), 10 * log(squares / samples) / log(10)
-        }'
-}
-
-# Puts what listen printed into words.
-level_words() {
-  local kind loudest average
-  read -r kind loudest average <<< "$1"
-  case "${kind}" in
-    sound) echo "sound: loudest moment ${loudest} dB, average ${average} dB (0 dB is the loudest possible)" ;;
-    silent) echo "silence: every sample was zero" ;;
-    *) echo "no sound data at all" ;;
-  esac
-}
-
-# Prints the audio services' microphones, one a line, as
-# "pactl list short sources" gives them. Fails when they give no answer.
-sources_now() {
-  bounded "${QUERY_LIMIT_SECONDS}" pactl list short sources 2> /dev/null
-}
-
-# Prints the name of the Yeti X's own microphone from sources_now's list,
-# or nothing when the list has none.
-yeti_among() {
-  printf '%s\n' "$1" | awk -F '\t' -v prefix="${YETI_SOURCE_PREFIX}" 'index($2, prefix) == 1 { print $2; exit }'
-}
-
-# Succeeds when sources_now's list has Yeti-Boosted.
-boosted_among() {
-  printf '%s\n' "$1" | awk -F '\t' -v name="${BOOSTED_SOURCE}" '$2 == name { found = 1 } END { exit found ? 0 : 1 }'
-}
-
-# Prints the name of each microphone that feeds Yeti-Boosted, one a line.
-feeders() {
-  bounded "${QUERY_LIMIT_SECONDS}" pw-link -l 2> /dev/null | awk -v capture="${BOOSTED_CAPTURE}:" '
-    /^[^ ]/ { ours = (index($0, capture) == 1) }
-    ours && /^  \|<- / {
-      name = $0
-      sub(/^  \|<- /, "", name)
-      sub(/:[^:]*$/, "", name)
-      if (!(name in seen)) { seen[name] = 1; print name }
-    }'
-}
-
-# Prints one value from a record of "name=value" lines.
-field() {
-  printf '%s\n' "$1" | awk -v name="$2" 'index($0, name "=") == 1 { print substr($0, length(name) + 2); exit }'
-}
-
-# Looks at Yeti-Boosted as it is now and prints what it finds, as a
-# record of "name=value" lines:
-#   service     yes when the audio services answer
-#   boosted     yes when Yeti-Boosted exists
-#   yeti        the name of the Yeti X's own microphone, or nothing
-#   heard       what listen heard on Yeti-Boosted
-#   yeti_heard  what listen heard on the Yeti X itself
-#   feeders     what feeds Yeti-Boosted, separated by commas, or nothing
-#   muted       yes when Yeti-Boosted is muted in the sound settings
-# It listens before it reads the feeders, which gives the audio services
-# those seconds to connect them after a restart.
-inspect() {
-  local sources yeti service=no boosted=no
-  if sources="$(sources_now)"; then
-    service=yes
-  fi
-  yeti="$(yeti_among "${sources}")"
-  if boosted_among "${sources}"; then
-    boosted=yes
-  fi
-  echo "service=${service}"
-  echo "boosted=${boosted}"
-  echo "yeti=${yeti}"
-  if [ "${boosted}" = yes ]; then
-    echo "heard=$(listen "${BOOSTED_SOURCE}")"
-  fi
-  if [ -n "${yeti}" ]; then
-    echo "yeti_heard=$(listen "${yeti}")"
-  fi
-  echo "feeders=$(feeders | paste -sd, -)"
-  echo "muted=$(bounded "${QUERY_LIMIT_SECONDS}" pactl get-source-mute "${BOOSTED_SOURCE}" 2> /dev/null | awk '{ print $2 }')"
-}
-
-# Decides what one of inspect's records means and prints one word:
-#   working     the Yeti X feeds Yeti-Boosted, which picks up sound
-#   no-service  the audio services do not answer
-#   no-boosted  Yeti-Boosted does not exist
-#   no-yeti     the Yeti X gives the audio services no microphone
-#   misfed      the Yeti X's microphone exists, but something else, or
-#               nothing, feeds Yeti-Boosted
-#   muted       the Yeti X feeds Yeti-Boosted, which is muted
-#   not-passed  the Yeti X gives sound and feeds Yeti-Boosted, which is
-#               not muted and still gives none
-#   silent      the Yeti X feeds Yeti-Boosted, and neither gives sound
-judge() {
-  local record="$1" yeti
-  if [ "$(field "${record}" service)" != yes ]; then
-    echo no-service
-    return
-  fi
-  if [ "$(field "${record}" boosted)" != yes ]; then
-    echo no-boosted
-    return
-  fi
-  yeti="$(field "${record}" yeti)"
-  if [ -z "${yeti}" ]; then
-    echo no-yeti
-    return
-  fi
-  if [ "$(field "${record}" feeders)" != "${yeti}" ]; then
-    echo misfed
-    return
-  fi
-  case "$(field "${record}" heard)" in
-    sound*)
-      echo working
-      return
-      ;;
-  esac
-  if [ "$(field "${record}" muted)" = yes ]; then
-    echo muted
-    return
-  fi
-  case "$(field "${record}" yeti_heard)" in
-    sound*) echo not-passed ;;
-    *) echo silent ;;
-  esac
-}
-
-# Says in words what one of inspect's records shows. $1 is the record,
-# $2 judge's word for it.
-explain() {
-  local record="$1" verdict="$2" feeders heard
-  feeders="$(field "${record}" feeders)"
-  heard="$(level_words "$(field "${record}" heard)")"
-  case "${verdict}" in
-    working)
-      echo "The Yeti X feeds Yeti-Boosted, which picked up ${heard}."
-      ;;
-    no-service)
-      echo "The audio services do not answer."
-      ;;
-    no-boosted)
-      echo "Yeti-Boosted does not exist: the audio services did not create it."
-      echo "Its definition is ~/.config/pipewire/pipewire.conf.d/yeti-boosted.conf."
-      ;;
-    no-yeti)
-      echo "The Yeti X gives the audio services no microphone."
-      if [ -n "${feeders}" ]; then
-        echo "Yeti-Boosted is carrying another microphone in its place: ${feeders}"
-        echo "From that one it picked up ${heard}."
-      fi
-      ;;
-    misfed)
-      echo "The Yeti X's microphone is there, but it is not what feeds Yeti-Boosted."
-      echo "The Yeti X's microphone: $(field "${record}" yeti)"
-      echo "What feeds Yeti-Boosted: ${feeders:-nothing}"
-      ;;
-    muted)
-      echo "The Yeti X feeds Yeti-Boosted, but Yeti-Boosted is muted in the sound settings."
-      ;;
-    not-passed)
-      echo "The Yeti X gives sound, but Yeti-Boosted, which it feeds, picked up ${heard}."
-      echo "Listening to the Yeti X itself gave $(level_words "$(field "${record}" yeti_heard)")."
-      ;;
-    silent)
-      echo "The Yeti X feeds Yeti-Boosted, but Yeti-Boosted picked up ${heard}."
-      echo "Listening to the Yeti X itself gave $(level_words "$(field "${record}" yeti_heard)")."
-      ;;
-  esac
-}
-
-# Reads kernel messages and prints what they say about USB: a first line
-# naming the likely fault, then each kind of error with its count and
-# times, then the count for each device. $1 is usb_devices' table, which
-# gives the devices their names and says whether the Yeti X is listed.
-#
-# A controller counts as stopped from the kernel's "Host System Error" or
-# "HC died" about it until a later "new USB bus registered", which the
-# kernel logs when the controller starts. A blocked memory access counts
-# when the device it names is a USB controller. A disconnect is listed
-# and not counted as an error, since unplugging a device logs one too.
-usb_fault_report() {
-  USB_TABLE="$1" awk -v yeti_id="${YETI_USB_ID}" -v since="${LOG_SINCE_WORDS}" '
-    function note(kind, when) {
-      count[kind]++
-      if (count[kind] == 1) first[kind] = when
-      last[kind] = when
-    }
-    function span(kind) {
-      if (count[kind] == 1) return "once, at " first[kind]
-      if (first[kind] == last[kind]) return count[kind] " times, all at " first[kind]
-      return count[kind] " times, from " first[kind] " to " last[kind]
-    }
-    function blame(place) {
-      if (!(place in errors)) places[++place_count] = place
-      errors[place]++
-    }
-    function started_again(address) {
-      return (address in start_line) && start_line[address] > stop_line[address]
-    }
-    function place_words(place,    parts, hub, child, name) {
-      if (index(place, "-port") == 0) {
-        name = (place in device) && device[place] != "" ? device[place] : "unnamed device"
-        return name " (port " place ")"
-      }
-      split(place, parts, "-port")
-      hub = parts[1]
-      child = hub ~ /^usb/ ? substr(hub, 4) "-" parts[2] : hub "." parts[2]
-      name = (hub in device) && device[hub] != "" ? device[hub] : "the hub"
-      if (child in device) return "port " parts[2] " of " name " (" hub "), where " device[child] " is listed"
-      return "port " parts[2] " of " name " (" hub "), where no device is listed"
-    }
-    BEGIN {
-      lines = split(ENVIRON["USB_TABLE"], line, "\n")
-      for (i = 1; i <= lines; i++) {
-        split(line[i], cell, "\t")
-        if (cell[1] == "") continue
-        listed++
-        device[cell[1]] = cell[3]
-        if (cell[2] == yeti_id) yeti_port = cell[1]
-      }
-    }
-    {
-      when = substr($1, 12, 8)
-      if (match($0, /xhci_hcd [0-9a-f:.]+: /)) {
-        address = substr($0, RSTART + 9, RLENGTH - 11)
-        controller[address] = 1
-        if ($0 ~ /: (WARNING: Host System Error|HC died)/) {
-          if (!(address in stop_line)) stopped[++stopped_count] = address
-          stop_line[address] = NR
-          stop_time[address] = when
-        } else if ($0 ~ /: new USB bus registered/) {
-          start_line[address] = NR
-          start_time[address] = when
-        }
-      }
-      if ($0 ~ /DMAR: \[DMA (Read|Write)/ && match($0, /Request device \[[0-9a-f:.]+\]/)) {
-        blocked_address[++blocked_count] = substr($0, RSTART + 16, RLENGTH - 17)
-        blocked_time[blocked_count] = when
-        next
-      }
-      kind = ""
-      if ($0 ~ /HC probably busted|not part of (current )?TD/) kind = "transfers"
-      else if ($0 ~ /reset [A-Za-z-]*[Ss]peed.* USB device number/) kind = "resets"
-      else if ($0 ~ /cannot set freq|usb_set_interface failed|device descriptor read|device not accepting address|unable to enumerate USB device/) kind = "unanswered"
-      else if ($0 ~ /-port[0-9]+: (Cannot enable|config error)/) kind = "ports"
-      else if ($0 ~ /USB disconnect/) kind = "disconnects"
-      if (kind == "") next
-      note(kind, when)
-      if (kind != "disconnects" && match($0, /kernel: usb [^ ]+: /)) blame(substr($0, RSTART + 12, RLENGTH - 14))
-    }
-    END {
-      for (i = 1; i <= blocked_count; i++) if (blocked_address[i] in controller) note("blocked", blocked_time[i])
-      for (i = 1; i <= stopped_count; i++) if (!started_again(stopped[i])) down++
-      total = stopped_count + count["blocked"] + count["transfers"] + count["resets"] + count["unanswered"] + count["ports"]
-
-      if (down > 0) print "Likely USB fault: a USB controller has stopped working."
-      else if (listed > 0 && yeti_port == "") print "Likely USB fault: the system does not list the Yeti X as a USB device, so it is unplugged or has dropped off USB."
-      else if (yeti_port != "" && errors[yeti_port] > 0) print "Likely USB fault: the Yeti X is giving USB errors."
-      else if (total > 0) print "Likely USB fault: USB errors on a controller or on other devices."
-      else print "The kernel logged no USB errors in " since ", so USB may not be the cause."
-      if (listed == 0) print "The device manager gave no answer, so this cannot say whether the system lists the Yeti X as a USB device."
-      if (total == 0 && count["disconnects"] == 0) exit
-
-      print "In " since " the kernel logged:"
-      for (i = 1; i <= stopped_count; i++) {
-        address = stopped[i]
-        text = "  - The USB controller at " address " stopped working at " stop_time[address]
-        if (started_again(address)) print text " and started again at " start_time[address] "."
-        else print text " and has not started again."
-      }
-      if (down > 0) {
-        print "    Every device on a stopped controller is cut off until the controller is reset or the laptop restarts."
-        print "    restore-usb-controller.sh, in the same folder as this script, resets the main controller without a"
-        print "    restart; its --check option says whether it applies."
-      }
-      if (count["blocked"] > 0) print "  - The system blocked a memory access by a USB controller (a DMAR fault) " span("blocked") "."
-      if (count["transfers"] > 0) print "  - A USB controller lost track of data transfers " span("transfers") "."
-      if (count["resets"] > 0) print "  - USB devices were reset " span("resets") "."
-      if (count["unanswered"] > 0) print "  - USB devices failed setup commands " span("unanswered") "."
-      if (count["ports"] > 0) print "  - Hub ports failed to start a device " span("ports") "."
-      if (count["disconnects"] > 0) print "  - USB devices disconnected " span("disconnects") ". Unplugging a device logs this too."
-      if (place_count > 0) print "  Errors by device, in the order each first gave one:"
-      for (i = 1; i <= place_count; i++) print "    " place_words(places[i]) ": " errors[places[i]]
     }'
 }
 
@@ -778,8 +451,25 @@ run() {
   return "${status}"
 }
 
-# Reads the options, then runs. This is the only code that runs when the
-# file is run; reading it in with "source" runs nothing.
+# Reads in the two parts of this script that are files of their own:
+# lib/fix-audio-check.sh, which checks Yeti-Boosted, and
+# lib/fix-audio-usb.sh, which knows about USB. The lib/ folder is the one
+# beside the bin/ folder this file is in, wherever the script is run from
+# and through whatever link. Each part only declares functions. Fails
+# when a part cannot be read.
+load_parts() {
+  local script lib
+  script="$(readlink -f -- "${BASH_SOURCE[0]}")" || return 1
+  lib="${script%/*/*}/lib"
+  # shellcheck source=../lib/fix-audio-check.sh
+  source "${lib}/fix-audio-check.sh" || return 1
+  # shellcheck source=../lib/fix-audio-usb.sh
+  source "${lib}/fix-audio-usb.sh" || return 1
+}
+
+# Reads the options, reads in the script's other parts, then runs. This
+# is the only code that runs when the file is run; reading it in with
+# "source" runs nothing.
 main() {
   local parsed log_only=0
   if ! parsed="$(getopt --name fix-audio.sh --options h --longoptions help,log-only -- "$@")"; then
@@ -806,6 +496,11 @@ main() {
   if [ "$(id -u)" = 0 ]; then
     echo "Run this as yourself, not with sudo. The audio services it restarts are yours, not root's." >&2
     return 2
+  fi
+  if ! load_parts; then
+    echo "fix-audio.sh could not read its other parts, which are in the lib/ folder beside its bin/ folder." >&2
+    echo "Nothing was saved, restarted or changed." >&2
+    return 1
   fi
   run "${log_only}"
 }

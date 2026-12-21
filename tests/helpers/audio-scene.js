@@ -15,7 +15,10 @@
  *   (`tests/stand-ins/commands.sh`), runs the script, and gives back its
  *   exit status and output with the calls it made and the log it saved.
  *   It fails the test when the script ran `sudo`, which the script must
- *   never do, whatever the scene.
+ *   never do, whatever the scene. The script reads two parts of itself
+ *   in from the `lib/` folder beside its `bin/` folder, so `runAudio` can
+ *   also start it by a bare file name, through a link in another folder,
+ *   or as a copy of its one file with no `lib/` beside it.
  *   A test names only how its scenes differ from `WORKING`, in which the
  *   Yeti X feeds Yeti-Boosted and both give a steady tone.
  *
@@ -70,6 +73,7 @@ const REAL_TOOLS = [
   "mkdir",
   "od",
   "paste",
+  "readlink",
   "sort",
   "tee",
   "timeout",
@@ -211,6 +215,32 @@ function makeAudioSandbox() {
 }
 
 /**
+ * Puts the script where a run is to start it from, and gives that path.
+ * @param {import("./sandbox").Sandbox} sandbox  The run's sandbox.
+ * @param {"link"|"alone"} [as]  `link` for a link to the script in the
+ *   sandbox folder, `alone` for a copy of the script's one file in a
+ *   `bin/` folder that has no `lib/` beside it. The script itself when
+ *   left out.
+ * @returns {string}  The path to run. For `link` it is the link's bare
+ *   name, which a run resolves against the sandbox folder, its working
+ *   folder.
+ */
+function scriptAs(sandbox, as) {
+  if (as === "link") {
+    const link = path.join(sandbox.dir, "link-to-fix-audio.sh");
+    fs.symlinkSync(SCRIPT, link);
+    return path.basename(link);
+  }
+  if (as === "alone") {
+    const copy = path.join(sandbox.dir, "alone", "bin", "fix-audio.sh");
+    fs.mkdirSync(path.dirname(copy), { recursive: true });
+    fs.copyFileSync(SCRIPT, copy);
+    return copy;
+  }
+  return SCRIPT;
+}
+
+/**
  * What one run of `bin/fix-audio.sh` gave.
  * @typedef {object} AudioRun
  * @property {number|null} status  The exit status.
@@ -227,6 +257,10 @@ function makeAudioSandbox() {
  * Runs `bin/fix-audio.sh` in a new sandbox.
  * @param {object} [setup]
  * @param {string[]} [setup.args]  The script's arguments.
+ * @param {"link"|"alone"} [setup.as]  How the script is started: by a
+ *   bare file name, through a link to it in another folder, or as a copy
+ *   of its one file without the parts it reads in from `lib/`. By its
+ *   own full path when left out.
  * @param {Partial<Scene>} [setup.before]  How the scene before the
  *   restart differs from `WORKING`.
  * @param {Partial<Scene>} [setup.after]  How the scene after the restart
@@ -256,7 +290,9 @@ function runAudio(setup = {}) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, content);
   }
-  const result = sandbox.run(SCRIPT, setup.args ?? [], { env: setup.env });
+  const result = sandbox.run(scriptAs(sandbox, setup.as), setup.args ?? [], {
+    env: setup.env,
+  });
   const calls = sandbox.calls();
   assert.deepEqual(
     calls.filter((call) => call.startsWith("sudo")),

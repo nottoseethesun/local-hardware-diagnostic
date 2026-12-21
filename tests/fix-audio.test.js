@@ -9,8 +9,10 @@
  *   services (`tests/helpers/audio-scene.js`), and checks its exit
  *   status, what it printed, the commands it would have run and the log
  *   it saved. In every sandbox the clock reads 2026-03-14 13:05:44, so
- *   the log's name is the same in each. What the script says about USB
- *   is in `tests/fix-audio-usb-report.test.js`.
+ *   the log's name is the same in each. The script reads two parts of
+ *   itself in from `lib/` when it runs, and these tests cover that too.
+ *   What the script says about USB is in
+ *   `tests/fix-audio-usb-report.test.js`.
  */
 
 const { describe, it } = require("node:test");
@@ -24,6 +26,9 @@ const {
   makeAudioSandbox,
   runAudio,
 } = require("./helpers/audio-scene");
+
+/** The folder of the script's parts that are files of their own. */
+const PARTS = path.join(__dirname, "..", "lib");
 
 /** The one command that restarts the audio services. */
 const RESTART = "systemctl --user restart wireplumber pipewire pipewire-pulse";
@@ -132,6 +137,55 @@ describe("fix-audio.sh, reading its options", () => {
   it("runs no command when another script reads it in with source", () => {
     const sandbox = makeAudioSandbox();
     sandbox.write("read-in.sh", `source "${SCRIPT}"\n`);
+    const run = sandbox.run(path.join(sandbox.dir, "read-in.sh"));
+    assert.deepEqual(run, { status: 0, stdout: "", stderr: "" });
+    assert.deepEqual(sandbox.calls(), []);
+    assert.deepEqual(sandbox.homeFiles(), []);
+  });
+});
+
+describe("fix-audio.sh, reading in its other parts", () => {
+  it("finds them in the lib/ folder beside its bin/ folder when it is run by a bare file name, through a link in another folder", () => {
+    const run = runAudio({ as: "link" });
+    assert.equal(run.stderr, "");
+    assert.equal(run.status, 0);
+    assert.deepEqual(callsTo(run, "systemctl"), [RESTART]);
+    assert.deepEqual(run.logs, [LOG]);
+  });
+
+  it("stops before it saves a log or restarts anything when they are not beside it", () => {
+    const run = runAudio({ as: "alone" });
+    assert.equal(run.status, 1);
+    assert.equal(run.stdout, "");
+    assert.match(
+      run.stderr,
+      /fix-audio-check\.sh: No such file or directory\nfix-audio\.sh could not read its other parts, which are in the lib\/ folder beside its bin\/ folder\.\nNothing was saved, restarted or changed\.\n$/,
+    );
+    assert.deepEqual(run.calls, ["id -u"]);
+    assert.deepEqual(run.logs, []);
+  });
+
+  it("still prints its help when they are not beside it", () => {
+    const run = runAudio({ as: "alone", args: ["--help"] });
+    assert.equal(run.status, 0);
+    assert.equal(run.stderr, "");
+    assert.match(
+      run.stdout,
+      /^fix-audio\.sh\n\nGets the Yeti X microphone working again/,
+    );
+  });
+
+  it("has parts that run no command when they are read in", () => {
+    const parts = fs
+      .readdirSync(PARTS)
+      .filter((name) => name.endsWith(".sh"))
+      .sort();
+    assert.notDeepEqual(parts, [], "no .sh file was found in lib/");
+    const sandbox = makeAudioSandbox();
+    sandbox.write(
+      "read-in.sh",
+      parts.map((part) => `source "${path.join(PARTS, part)}"\n`).join(""),
+    );
     const run = sandbox.run(path.join(sandbox.dir, "read-in.sh"));
     assert.deepEqual(run, { status: 0, stdout: "", stderr: "" });
     assert.deepEqual(sandbox.calls(), []);
