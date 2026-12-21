@@ -196,7 +196,19 @@ echo 0000:00:14.0 | sudo tee /sys/bus/pci/drivers/xhci_hcd/unbind
 echo 0000:00:14.0 | sudo tee /sys/bus/pci/drivers/xhci_hcd/bind
 ```
 
-If the first write fails, the script does not make the second. After the second, it waits up to 15 seconds for the device manager to finish with the devices it finds (`udevadm settle --timeout=15`), then prints the kernel's last line about the controller and the devices on it. Devices behind the hub can take a few more seconds to appear.
+If the first write fails, the script does not make the second.
+
+After the second write, the system finds the controller's devices one after another over several seconds, and has found none at the moment the write returns. So the script prints `Waiting up to 30 seconds for the USB devices to come back.` and reads the list of devices once a second, from that moment on. It takes the list as complete when it has stayed the same for 3 seconds (`devices_quiet_seconds`), and waits no more than 30 seconds in all (`devices_wait_seconds`). Then it prints the kernel's last line about the controller, and ends in one of three ways:
+
+| How the wait ended | What the script prints | Exit status |
+| --- | --- | --- |
+| The list stayed the same for 3 seconds | `USB devices connected to it now:` and the list | 0 |
+| The list was still changing after 30 seconds | `USB devices connected to it after 30 seconds, with their list still changing:` and the list | 0 |
+| No device came back within 30 seconds | `No USB device came back within 30 seconds, so USB is still down. Restart the laptop.` | 1 |
+
+The laptop's own camera and Bluetooth radio are on this controller, so a controller that works always has devices, and a list that is still empty after 30 seconds means USB is still down.
+
+Before it prints a list, the script waits up to 15 seconds for the device manager to finish with the devices found (`udevadm settle --timeout=15`), so that the system has set them up. After the list it prints `A device missing from this list may be slower to come back. Run this with --check to list them again.` A device that the system finds more than 3 seconds after the one before it is missing from a list that the script took as complete.
 
 #### Options and Exit Status of restore-usb-controller.sh
 
@@ -208,7 +220,7 @@ If the first write fails, the script does not make the second. After the second,
 | Exit status | Meaning |
 | --- | --- |
 | 0 | The controller was reset, or it had not failed, or `YES` was not typed. Or `--check` found a controller that can be reset, or `--help` ran |
-| 1 | The kernel log says nothing about the controller, a device reset is stuck in the kernel, the state could not be saved, or one of the two writes failed |
+| 1 | The kernel log says nothing about the controller, a device reset is stuck in the kernel, the state could not be saved, one of the two writes failed, or no device came back within 30 seconds of the reset |
 | 2 | An unknown option, or the script was run with `sudo` |
 
 This script is for the owner to run. Under the owner's [working rules](#the-records-of-the-investigation) for this folder, Claude never resets a USB controller.
@@ -426,7 +438,7 @@ The form of the tests and of this README follows LP Ranger's conventions (`CLAUD
 The scripts restart the owner's audio services and reset a USB controller, so a test must never run their commands for real. Each test runs a script in a sandbox, made by `tests/helpers/sandbox.js`: a folder in the system's temp directory, named `local-hardware-diagnostic-test-` with the test's purpose and a random ending, which holds three folders.
 
 - **`stub/`** holds a launcher for each command the test stands in for, such as `systemctl`, `sudo` and `pactl`. Each launcher runs `tests/stand-ins/commands.sh`, which plays the command. It appends the command's name and arguments to one file, so that a test can say what the script would have run, and it answers from fixtures, files that hold made-up output. The stand-in for `sudo` records what it was given to write, and writes nothing.
-- **`real/`** holds links to the system tools the script needs and that change nothing, such as `awk` and `timeout`. They are taken from `/usr/bin`, `/bin`, `/usr/sbin` and `/sbin`, never from the developer's own `PATH`. The sandbox refuses to link a command that can change the laptop or that reads its devices, audio services or system log, such as `sudo`, `systemctl`, `pactl` and `journalctl`.
+- **`real/`** holds links to the system tools that the script and the stand-ins need, and that read and write only the files they are given, such as `awk`, `mkdir` and `timeout`. They are taken from `/usr/bin`, `/bin`, `/usr/sbin` and `/sbin`, never from the developer's own `PATH`. The sandbox refuses to link a command that can change the laptop or that reads its devices, audio services or system log, such as `sudo`, `systemctl`, `pactl` and `journalctl`.
 - **`home/`** is what the script sees as the home folder, so its logs land there and never in the owner's `~/logs/`.
 
 The script runs with a `PATH` of `stub/` and `real/` and nothing else. A command that is in neither is not found, and the script fails where the test can see it. In every sandbox the clock reads 2026-03-14 13:05:44 UTC, a made-up moment, so the names of the files a script saves are the same in each run. Every sandbox is removed when the test process exits.
@@ -437,4 +449,6 @@ The tests of `fix-audio.sh` describe the audio services twice, as two scenes: on
 
 `collect-usb-ticket-files.sh` looks for `private/` beside its own `bin/` folder. So its tests run a copy of the script, in a `project/bin/` folder inside the sandbox, with a made-up `project/private/` beside it, and the owner's own `private/` is never read.
 
-Two things still come from the laptop, both read-only. `restore-usb-controller.sh` reads the list of USB devices from the system's own files, so its tests check what it decides and what it would write, and not that list. `collect-usb-ticket-files.sh` reads the model, the operating system and the kernel's options from the system's own files into `system.txt`, which no test checks and which is removed with the sandbox.
+`restore-usb-controller.sh` reads the list of USB devices from the system's own files, at paths it keeps in two variables, `device` and `usb_devices`. A test cannot have the laptop's own devices come and go, so each test whose run reaches that list gives the script a made-up one. A small script in the sandbox reads `restore-usb-controller.sh` in with `source`, points the two variables at made-up folders in the sandbox, and calls its `main`, as the script's own last lines do. After the stand-in for `sudo` is asked for the second write of the reset, the stand-in for `sleep`, which returns at once, counts the seconds it is asked to sleep and changes the made-up list at the seconds the test names. So the tests check the wait for the devices without waiting a real second. The other tests of that script run its file itself, and none of them reaches the list.
+
+One thing still comes from the laptop, read-only. `collect-usb-ticket-files.sh` reads the model, the operating system and the kernel's options from the system's own files into `system.txt`, which no test checks and which is removed with the sandbox.

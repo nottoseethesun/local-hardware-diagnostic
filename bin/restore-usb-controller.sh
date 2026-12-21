@@ -41,8 +41,13 @@
 #    restart would. These are the two commands, and they need sudo:
 #      echo 0000:00:14.0 | sudo tee /sys/bus/pci/drivers/xhci_hcd/unbind
 #      echo 0000:00:14.0 | sudo tee /sys/bus/pci/drivers/xhci_hcd/bind
-# 4. It lists the devices connected to the controller again. Those behind
-#    the hub can take a few more seconds to appear.
+# 4. It waits for the devices to come back, then lists them. The system
+#    finds them one after another over several seconds, so the script
+#    reads the list once a second and takes it as complete when it has
+#    stayed the same for 3 seconds. It waits up to 30 seconds. The
+#    laptop's own camera and Bluetooth radio are on this controller, so
+#    if no device has come back by then, USB is still down: the script
+#    says so and ends with exit code 1.
 #
 # After a "Host System Error" the kernel still holds every device, so the
 # reset has more to undo than after "HC died". The script says so and
@@ -65,8 +70,8 @@
 #   0  The controller was reset or needed no reset, you did not type YES,
 #      or --check or --help ran.
 #   1  The kernel log says nothing about the controller, a device reset
-#      is stuck in the kernel, the state could not be saved, or the reset
-#      failed.
+#      is stuck in the kernel, the state could not be saved, the reset
+#      failed, or no device came back after it.
 #   2  An unknown option, or it was run with sudo.
 #
 # It is for the owner to run. Under this project's working rules, Claude
@@ -78,6 +83,14 @@ controller="0000:00:14.0"
 driver="/sys/bus/pci/drivers/xhci_hcd"
 device="/sys/bus/pci/devices/${controller}"
 evidence="${HOME}/logs/usb-evidence"
+
+# The folder in which the system lists every USB device, by port.
+usb_devices="/sys/bus/usb/devices"
+
+# After a reset: the most seconds to wait for the devices to come back,
+# and the seconds their list must stay the same to count as complete.
+devices_wait_seconds=30
+devices_quiet_seconds=3
 
 # The kernel's lines that mark the controller starting, the system giving
 # up on it, and the controller stopping itself.
@@ -123,23 +136,71 @@ device_name() {
   esac
 }
 
-# Lists the USB devices the system has on the controller now, by port, ID
-# (vendor:product) and name.
-list_devices() {
-  local bus number dev port found=0
+# Prints the port of each USB device the system has on the controller
+# now, one a line. It reads no device, only the system's list of them, so
+# a device that does not answer cannot hold it up.
+device_ports() {
+  local bus number dev port
   for bus in "${device}"/usb*; do
     [ -e "${bus}" ] || continue
     number="${bus##*/usb}"
-    for dev in /sys/bus/usb/devices/"${number}"-*; do
+    for dev in "${usb_devices}/${number}"-*; do
       port="${dev##*/}"
       case "${port}" in *:*) continue ;; esac
       [ -e "${dev}/idVendor" ] || continue
-      printf '  %-8s %s:%s  %s\n' "${port}" "$(timeout 2 cat "${dev}/idVendor" 2>/dev/null)" \
-        "$(timeout 2 cat "${dev}/idProduct" 2>/dev/null)" "$(device_name "${dev}")"
-      found=1
+      printf '%s\n' "${port}"
     done
   done
-  [ "${found}" = 1 ] || echo "  none"
+}
+
+# Lists the USB devices the system has on the controller now, by port, ID
+# (vendor:product) and name.
+list_devices() {
+  local dev port ports
+  mapfile -t ports < <(device_ports)
+  for port in "${ports[@]}"; do
+    dev="${usb_devices}/${port}"
+    printf '  %-8s %s:%s  %s\n' "${port}" "$(timeout 2 cat "${dev}/idVendor" 2>/dev/null)" \
+      "$(timeout 2 cat "${dev}/idProduct" 2>/dev/null)" "$(device_name "${dev}")"
+  done
+  [ "${#ports[@]}" -gt 0 ] || echo "  none"
+}
+
+# Waits for the devices to come back after a reset, and prints one word
+# for how the wait ended:
+#   back      the list of devices has stayed the same for
+#             devices_quiet_seconds
+#   changing  devices came back, and their list was still changing after
+#             devices_wait_seconds
+#   none      no device came back within devices_wait_seconds
+# The system finds the devices one after another over several seconds,
+# and has found none yet when the reset returns. So this reads the list
+# once a second, from the moment of the reset.
+wait_for_devices() {
+  local waited=0 quiet=0 ports last=""
+  while :; do
+    ports="$(device_ports)"
+    if [ -n "${ports}" ] && [ "${ports}" = "${last}" ]; then
+      quiet=$((quiet + 1))
+      if [ "${quiet}" -ge "${devices_quiet_seconds}" ]; then
+        echo back
+        return
+      fi
+    else
+      quiet=0
+    fi
+    last="${ports}"
+    if [ "${waited}" -ge "${devices_wait_seconds}" ]; then
+      break
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if [ -n "${ports}" ]; then
+    echo changing
+  else
+    echo none
+  fi
 }
 
 # Saves what the reset erases: the controller's PCI status, driver and
@@ -165,7 +226,10 @@ save_state() {
 
 # Disconnects the controller from its driver, then connects it again.
 # sudo asks for the password at the first step, and the second reuses it.
+# Then waits for the devices to come back and lists them. Fails when
+# either step fails, or when no device comes back.
 reset_controller() {
+  local outcome
   echo "Resetting the main USB controller. sudo will ask for your password."
   if ! echo "${controller}" | sudo tee "${driver}/unbind" > /dev/null; then
     echo "Could not disconnect the controller from its driver. Nothing changed." >&2
@@ -175,10 +239,21 @@ reset_controller() {
     echo "The controller did not come back. A restart will reset it." >&2
     return 1
   fi
-  udevadm settle --timeout=15
+  echo "Waiting up to ${devices_wait_seconds} seconds for the USB devices to come back."
+  outcome="$(wait_for_devices)"
   echo "The kernel's last line about the controller: $(last_word)"
-  echo "USB devices connected to it now. Those behind the hub can take a few more seconds:"
+  if [ "${outcome}" = none ]; then
+    echo "No USB device came back within ${devices_wait_seconds} seconds, so USB is still down. Restart the laptop." >&2
+    return 1
+  fi
+  udevadm settle --timeout=15
+  if [ "${outcome}" = back ]; then
+    echo "USB devices connected to it now:"
+  else
+    echo "USB devices connected to it after ${devices_wait_seconds} seconds, with their list still changing:"
+  fi
   list_devices
+  echo "A device missing from this list may be slower to come back. Run this with --check to list them again."
 }
 
 # Asks for a typed YES before the reset that follows a Host System Error.

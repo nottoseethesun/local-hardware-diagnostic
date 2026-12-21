@@ -32,6 +32,16 @@
 #   no-kernel-log        journalctl fails when asked for kernel messages
 #   fail-unbind          sudo fails when asked to write to .../unbind
 #   fail-bind            sudo fails when asked to write to .../bind
+#
+# The tests of bin/restore-usb-controller.sh give that script a made-up
+# list of USB devices: ${SANDBOX}/usb-now, a link to a folder that holds
+# one folder per device. A test that has the list change after the reset
+# writes a folder for each second at which it changes,
+# ${SANDBOX}/usb-after-reset/<seconds>. The stand-in for sudo points the
+# link at the folder for second 0 when it is asked to write to .../bind.
+# From then on the stand-in for sleep, which returns at once, adds up the
+# seconds it is asked to sleep and points the link at the folder for
+# that second, when the test wrote one.
 
 set -u
 
@@ -53,6 +63,16 @@ phase() {
   else
     echo before
   fi
+}
+
+# Records that $1 seconds have gone by since the reset, and points the
+# made-up list of USB devices at the folder for that second when the test
+# wrote one. The list stays as it was when there is none.
+usb_moment() {
+  if [ -d "${SANDBOX}/usb-after-reset/$1" ]; then
+    ln -sfn "usb-after-reset/$1" "${SANDBOX}/usb-now"
+  fi
+  echo "$1" > "${SANDBOX}/usb-seconds"
 }
 
 # The clock: every format the scripts ask for, at one fixed moment. A
@@ -136,12 +156,29 @@ play_parec() {
   fixture "sound.${device}.$(phase)"
 }
 
-# sudo: records what it was given to write, and runs nothing.
+# sleep: returns at once. After the reset, it moves the made-up list of
+# USB devices on by the seconds it was asked to sleep.
+play_sleep() {
+  if [ -e "${SANDBOX}/usb-seconds" ]; then
+    usb_moment "$(($(cat "${SANDBOX}/usb-seconds") + $1))"
+  fi
+}
+
+# sudo: records what it was given to write, and runs nothing. A write to
+# .../bind is the reset, so it starts the seconds of a made-up list of
+# USB devices that changes after the reset.
 play_sudo() {
   printf '%s\n' "sudo was given: $(cat)" >> "${STUB_CALLS}"
   case "$*" in
     *unbind) [ ! -e "${SANDBOX}/fail-unbind" ] ;;
-    *bind) [ ! -e "${SANDBOX}/fail-bind" ] ;;
+    *bind)
+      if [ -e "${SANDBOX}/fail-bind" ]; then
+        return 1
+      fi
+      if [ -d "${SANDBOX}/usb-after-reset" ]; then
+        usb_moment 0
+      fi
+      ;;
   esac
 }
 
@@ -196,7 +233,7 @@ main() {
     pactl) play_pactl "$@" ;;
     parec) play_parec "$@" ;;
     pw-link) fixture "links.$(phase)" ;;
-    sleep) ;;
+    sleep) play_sleep "$@" ;;
     sudo) play_sudo "$@" ;;
     systemctl) play_systemctl "$@" ;;
     udevadm) play_udevadm "$@" ;;
