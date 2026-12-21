@@ -1,0 +1,124 @@
+P: /devices/pci0000:00/0000:00:14.0
+L: 0
+E: DEVPATH=/devices/pci0000:00/0000:00:14.0
+E: SUBSYSTEM=pci
+E: DRIVER=xhci_hcd
+E: PCI_SLOT_NAME=0000:00:14.0
+
+P: /devices/pci0000:00/0000:00:14.0/usb1
+N: bus/usb/001/001
+L: 0
+E: DEVPATH=/devices/pci0000:00/0000:00:14.0/usb1
+E: SUBSYSTEM=usb
+E: DEVTYPE=usb_device
+E: DRIVER=usb
+E: ID_VENDOR_ID=1d6b
+E: ID_MODEL=xHCI_Host_Controller
+E: ID_MODEL_ID=0002
+E: ID_BUS=usb
+
+P: /devices/pci0000:00/0000:00:14.0/usb1/1-6
+N: bus/usb/001/002
+L: 0
+E: DEVPATH=/devices/pci0000:00/0000:00:14.0/usb1/1-6
+E: SUBSYSTEM=usb
+E: DEVTYPE=usb_device
+E: DRIVER=usb
+E: ID_VENDOR_ID=14b0
+E: ID_MODEL=USB_2.0_HUB_1
+E: ID_MODEL_ID=0151
+E: ID_BUS=usb
+
+P: /devices/pci0000:00/0000:00:14.0/usb1/1-6/1-6.2
+N: bus/usb/001/003
+L: 0
+E: DEVPATH=/devices/pci0000:00/0000:00:14.0/usb1/1-6/1-6.2
+E: SUBSYSTEM=usb
+E: DEVTYPE=usb_device
+E: DRIVER=usb
+E: ID_VENDOR_ID=14b0
+E: ID_MODEL=USB_2.0_HUB_2
+E: ID_MODEL_ID=0153
+E: ID_BUS=usb
+
+P: /devices/pci0000:00/0000:00:14.0/usb1/1-6/1-6.2/1-6.2.1
+N: bus/usb/001/004
+L: 0
+E: DEVPATH=/devices/pci0000:00/0000:00:14.0/usb1/1-6/1-6.2/1-6.2.1
+E: SUBSYSTEM=usb
+E: DEVTYPE=usb_device
+E: DRIVER=usb
+E: ID_VENDOR_ID=046d
+E: ID_MODEL=Logitech_BRIO
+E: ID_MODEL_ID=085e
+E: ID_BUS=usb
+
+P: /devices/pci0000:00/0000:00:14.0/usb1/1-6/1-6.2/1-6.2.2
+N: bus/usb/001/005
+L: 0
+E: DEVPATH=/devices/pci0000:00/0000:00:14.0/usb1/1-6/1-6.2/1-6.2.2
+E: SUBSYSTEM=usb
+E: DEVTYPE=usb_device
+E: DRIVER=usb
+E: ID_VENDOR_ID=046d
+E: ID_MODEL=Yeti_X
+E: ID_MODEL_ID=0aaf
+E: ID_BUS=usb
+
+P: /devices/pci0000:00/0000:00:14.0/usb1/1-6/1-6.2/1-6.2.2/1-6.2.2:1.0
+L: 0
+E: DEVPATH=/devices/pci0000:00/0000:00:14.0/usb1/1-6/1-6.2/1-6.2.2/1-6.2.2:1.0
+E: SUBSYSTEM=usb
+E: DEVTYPE=usb_interface
+E: DRIVER=snd-usb-audio
+E: ID_VENDOR_ID=046d
+E: ID_MODEL_ID=0aaf
+
+P: /devices/pci0000:00/0000:00:14.0/usb1/1-6/1-6.3
+N: bus/usb/001/006
+L: 0
+E: DEVPATH=/devices/pci0000:00/0000:00:14.0/usb1/1-6/1-6.3
+E: SUBSYSTEM=usb
+E: DEVTYPE=usb_device
+E: DRIVER=usb
+E: ID_VENDOR_ID=14b0
+E: ID_MODEL=USB_2.0_HUB_3
+E: ID_MODEL_ID=0155
+E: ID_BUS=usb
+
+P: /devices/pci0000:00/0000:00:14.0/usb1/1-6/1-6.3/1-6.3.1
+N: bus/usb/001/007
+L: 0
+E: DEVPATH=/devices/pci0000:00/0000:00:14.0/usb1/1-6/1-6.3/1-6.3.1
+E: SUBSYSTEM=usb
+E: DEVTYPE=usb_device
+E: DRIVER=usb
+E: ID_VENDOR_ID=03f0
+E: ID_MODEL=HP_400_Backlit_Wired_Keyboard
+E: ID_MODEL_ID=834a
+E: ID_BUS=usb
+
+P: /devices/pci0000:00/0000:00:14.0/usb2
+N: bus/usb/002/001
+L: 0
+E: DEVPATH=/devices/pci0000:00/0000:00:14.0/usb2
+E: SUBSYSTEM=usb
+E: DEVTYPE=usb_device
+E: DRIVER=usb
+E: ID_VENDOR_ID=1d6b
+E: ID_MODEL=xHCI_Host_Controller
+E: ID_MODEL_ID=0003
+E: ID_BUS=usb
+
+P: /devices/pci0000:00/0000:00:14.0/usb2/2-2
+N: bus/usb/002/002
+L: 0
+E: DEVPATH=/devices/pci0000:00/0000:00:14.0/usb2/2-2
+E: SUBSYSTEM=usb
+E: DEVTYPE=usb_device
+E: DRIVER=usb
+E: ID_VENDOR_ID=14b0
+E: ID_MODEL=USB_3.1_Gen_2_HUB_1
+E: ID_MODEL_ID=0150
+E: ID_BUS=usb
+

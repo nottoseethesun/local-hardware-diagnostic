@@ -1,0 +1,23 @@
+WHAT HAPPENS
+
+(Say what stops working, what keeps working, and what brings it back.)
+
+
+WHEN IT HAPPENED
+
+(Give each failure a date and time, then what stopped and what the log
+shows, as in this made-up one.)
+
+Jan 5, 2:10 PM     Every USB device stopped. The log shows "Host System
+                   Error".
+
+
+WHAT HAS BEEN TRIED
+
+- (Name each thing tried, such as another keyboard, hub or port.)
+
+
+USUALLY CONNECTED
+
+(Name the monitors and USB devices that are usually connected, and say
+how each connects. usb-devices.txt points here for this list.)

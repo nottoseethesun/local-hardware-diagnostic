@@ -1,0 +1,90 @@
+Client #31
+	Driver: PipeWire
+	Owner Module: 2
+	Properties:
+		pipewire.protocol = "protocol-native"
+		application.name = "xdg-desktop-portal"
+		application.process.id = "3100"
+		application.process.binary = "xdg-desktop-portal"
+		application.language = "en_US.UTF-8"
+
+Client #33
+	Driver: PipeWire
+	Owner Module: 2
+	Properties:
+		pipewire.protocol = "protocol-native"
+		application.name = "Mutter"
+		application.process.id = "3300"
+		application.process.binary = "gnome-shell"
+		application.language = "en_US.UTF-8"
+
+Client #37
+	Driver: PipeWire
+	Owner Module: 2
+	Properties:
+		pipewire.protocol = "protocol-native"
+		application.name = "Firefox"
+		application.process.id = "3700"
+		application.process.binary = "firefox"
+		application.language = "en_US.UTF-8"
+
+Client #40
+	Driver: PipeWire
+	Owner Module: 2
+	Properties:
+		pipewire.protocol = "protocol-native"
+		application.name = "WirePlumber"
+		application.process.id = "4000"
+		application.process.binary = "wireplumber"
+		application.language = "en_US.UTF-8"
+
+Client #45
+	Driver: PipeWire
+	Owner Module: 2
+	Properties:
+		pipewire.protocol = "protocol-native"
+		application.name = "GNOME Shell Volume Control"
+		application.process.id = "4500"
+		application.process.binary = "gnome-shell"
+		application.language = "en_US.UTF-8"
+
+Client #52
+	Driver: PipeWire
+	Owner Module: 2
+	Properties:
+		pipewire.protocol = "protocol-native"
+		application.name = "call-engine"
+		application.process.id = "5200"
+		application.process.binary = "chat-app"
+		application.language = "en_US.UTF-8"
+
+Client #53
+	Driver: PipeWire
+	Owner Module: 2
+	Properties:
+		pipewire.protocol = "protocol-native"
+		application.name = "Chat App"
+		application.process.id = "5300"
+		application.process.binary = "chat-app"
+		application.language = "en_US.UTF-8"
+
+Client #60
+	Driver: PipeWire
+	Owner Module: 2
+	Properties:
+		pipewire.protocol = "protocol-native"
+		application.name = "Chromium input"
+		application.process.id = "6000"
+		application.process.binary = "chromium"
+		application.language = "en_US.UTF-8"
+
+Client #70
+	Driver: PipeWire
+	Owner Module: 2
+	Properties:
+		pipewire.protocol = "protocol-native"
+		application.name = "pactl"
+		application.process.id = "7000"
+		application.process.binary = "pactl"
+		application.language = "en_US.UTF-8"
+

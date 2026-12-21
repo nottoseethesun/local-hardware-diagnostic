@@ -1,0 +1,26 @@
+Card #62
+	Name: alsa_card.usb-046d_Logitech_BRIO_TEST0002-03
+	Driver: alsa
+	Owner Module: n/a
+	Properties:
+		device.description = "BRIO Ultra HD Webcam"
+		device.bus = "usb"
+	Profiles:
+		off: Off (sinks: 0, sources: 0, priority: 0, available: yes)
+		input:analog-stereo: Analog Stereo Input (sinks: 0, sources: 1, priority: 65, available: yes)
+	Active Profile: input:analog-stereo
+	Ports:
+		analog-input-mic: Microphone (type: Mic, priority: 8700, latency offset: 0 usec, availability unknown)
+
+Card #63
+	Name: alsa_card.usb-Blue_Microphones_Yeti_X_TEST0001-00
+	Driver: alsa
+	Owner Module: n/a
+	Properties:
+		device.description = "Yeti X"
+		device.bus = "usb"
+	Profiles:
+		off: Off (sinks: 0, sources: 0, priority: 0, available: yes)
+		pro-audio: Pro Audio (sinks: 1, sources: 1, priority: 1, available: yes)
+	Active Profile: off
+

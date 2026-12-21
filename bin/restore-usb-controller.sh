@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+#
+# restore-usb-controller.sh
+#
+# Brings the laptop's main USB controller back, without a restart, after
+# it has failed.
+#
+# WHEN TO USE IT
+#
+# The main USB controller serves the USB hub and everything on it, the
+# trackpad, the cameras and Bluetooth. This script is for the two ways it
+# fails for good:
+#
+# - The system gives up on it. The kernel log says "HC died", and every
+#   device on it disconnects.
+# - The controller stops itself. The kernel log says "Host System Error".
+#   The system keeps every device listed, but none of them works, and
+#   unplugging or plugging in a device changes nothing.
+#
+# The script leaves the controller alone in two other cases, where a
+# restart is the way back:
+#
+# - USB is stuck, with devices resetting over and over while the kernel
+#   keeps trying.
+# - A device reset is stuck inside the kernel. The kernel log then shows
+#   a task "blocked for more than" two minutes in a USB reset. The
+#   controller reset would wait on that task and never finish.
+#
+# WHAT IT DOES
+#
+# 1. It reads this boot's kernel log. If the controller has not failed
+#    in one of the two ways above, it lists the devices connected to it
+#    and stops, changing nothing. On a working controller, a reset would
+#    cut off every device on it for a moment.
+# 2. It saves the controller's state to ~/logs/usb-evidence/, in a file
+#    named for the time, because the reset erases it. The file holds the
+#    controller's PCI status, driver and power state, and the devices
+#    still connected.
+# 3. It disconnects the controller from its driver, then connects it
+#    again. That resets the controller and finds its devices, much as a
+#    restart would. These are the two commands, and they need sudo:
+#      echo 0000:00:14.0 | sudo tee /sys/bus/pci/drivers/xhci_hcd/unbind
+#      echo 0000:00:14.0 | sudo tee /sys/bus/pci/drivers/xhci_hcd/bind
+# 4. It lists the devices connected to the controller again. Those behind
+#    the hub can take a few more seconds to appear.
+#
+# After a "Host System Error" the kernel still holds every device, so the
+# reset has more to undo than after "HC died". The script says so and
+# asks you to type YES before step 2. Save your work in other windows
+# first. If the reset hangs for more than a minute, or USB stays down,
+# restart the laptop.
+#
+# HOW TO RUN IT
+#
+# Run it on the laptop as yourself, not with sudo. It asks for your
+# password once, at step 3:
+#   bash ~/code/local-hardware-diagnostic/bin/restore-usb-controller.sh
+#
+# Options:
+#   --check  Say whether the controller has failed and can be reset, and
+#            list its devices. It changes nothing.
+#   --help   Show this text.
+#
+# Exit codes:
+#   0  The controller was reset or needed no reset, you did not type YES,
+#      or --check or --help ran.
+#   1  The kernel log says nothing about the controller, a device reset
+#      is stuck in the kernel, the state could not be saved, or the reset
+#      failed.
+#   2  An unknown option, or it was run with sudo.
+#
+# It is for the owner to run. Under this project's working rules, Claude
+# never resets a USB controller.
+
+set -u
+
+controller="0000:00:14.0"
+driver="/sys/bus/pci/drivers/xhci_hcd"
+device="/sys/bus/pci/devices/${controller}"
+evidence="${HOME}/logs/usb-evidence"
+
+# The kernel's lines that mark the controller starting, the system giving
+# up on it, and the controller stopping itself.
+state_pattern='^xhci_hcd 0000:00:14\.0: (xHCI Host Controller|HC died|WARNING: Host System Error)'
+
+# Prints this file's opening comment, which is its help: each line from
+# the third up to the first that is not a comment, without the "# ".
+usage() {
+  awk 'NR > 2 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
+}
+
+# Prints the kernel's last line about the controller in this boot: its
+# start, "xHCI Host Controller", the system giving up on it, "HC died",
+# or the controller stopping itself, "Host System Error". Prints nothing
+# when the log for this boot holds none of them.
+last_word() {
+  journalctl -k -b -o cat --no-pager | grep -E "${state_pattern}" | tail -n 1
+}
+
+# Succeeds when this boot's kernel log reports a task stuck in a USB
+# device reset since the controller last stopped itself. Such a task
+# holds a lock that the controller reset needs, so the reset would wait
+# on it and never finish. The second pattern holds the function names
+# that the kernel's report of such a task shows.
+reset_is_stuck() {
+  journalctl -k -b -o cat --no-pager | awk '
+    /^xhci_hcd 0000:00:14\.0: WARNING: Host System Error/ { found = 0 }
+    /__usb_queue_reset_device|xhci_discover_or_reset_device|usb_reset_and_verify_device/ { found = 1 }
+    END { exit found ? 0 : 1 }'
+}
+
+# Prints a USB device's name, or a note when the device gives none or
+# does not answer within two seconds. Reading the name waits for the
+# device's lock, which a stuck reset can hold for good.
+device_name() {
+  local name status
+  name="$(timeout 2 cat "$1/product" 2>/dev/null)"
+  status=$?
+  case "${status}" in
+    0) printf '%s' "${name}" ;;
+    124) printf '(no answer within 2 seconds)' ;;
+    *) printf '(no name given)' ;;
+  esac
+}
+
+# Lists the USB devices the system has on the controller now, by port, ID
+# (vendor:product) and name.
+list_devices() {
+  local bus number dev port found=0
+  for bus in "${device}"/usb*; do
+    [ -e "${bus}" ] || continue
+    number="${bus##*/usb}"
+    for dev in /sys/bus/usb/devices/"${number}"-*; do
+      port="${dev##*/}"
+      case "${port}" in *:*) continue ;; esac
+      [ -e "${dev}/idVendor" ] || continue
+      printf '  %-8s %s:%s  %s\n' "${port}" "$(timeout 2 cat "${dev}/idVendor" 2>/dev/null)" \
+        "$(timeout 2 cat "${dev}/idProduct" 2>/dev/null)" "$(device_name "${dev}")"
+      found=1
+    done
+  done
+  [ "${found}" = 1 ] || echo "  none"
+}
+
+# Saves what the reset erases: the controller's PCI status, driver and
+# power state, and the devices still connected to it.
+save_state() {
+  local file
+  file="${evidence}/$(date +%Y-%m-%d-%H%M)-state-before-controller-reset.txt"
+  mkdir -p "${evidence}" || return 1
+  {
+    echo "Read at $(date '+%F %T %Z'), before the controller was reset. Uptime and load: $(uptime)"
+    echo
+    echo "The kernel's last line about the controller: $(last_word)"
+    echo
+    echo "Main USB controller, PCI header (read without sudo):"
+    timeout 5 lspci -vv -s 00:14.0 2>/dev/null | grep -E '^[0-9a-f]|Status:|Control:'
+    echo "driver: $(basename "$(readlink "${device}/driver")"), power state: $(cat "${device}/power_state" 2>/dev/null)"
+    echo
+    echo "USB devices still connected to it:"
+    list_devices
+  } > "${file}" 2>&1 || return 1
+  echo "Saved the controller's state to ${file}"
+}
+
+# Disconnects the controller from its driver, then connects it again.
+# sudo asks for the password at the first step, and the second reuses it.
+reset_controller() {
+  echo "Resetting the main USB controller. sudo will ask for your password."
+  if ! echo "${controller}" | sudo tee "${driver}/unbind" > /dev/null; then
+    echo "Could not disconnect the controller from its driver. Nothing changed." >&2
+    return 1
+  fi
+  if ! echo "${controller}" | sudo tee "${driver}/bind" > /dev/null; then
+    echo "The controller did not come back. A restart will reset it." >&2
+    return 1
+  fi
+  udevadm settle --timeout=15
+  echo "The kernel's last line about the controller: $(last_word)"
+  echo "USB devices connected to it now. Those behind the hub can take a few more seconds:"
+  list_devices
+}
+
+# Asks for a typed YES before the reset that follows a Host System Error.
+# The kernel then still holds every device, so the reset has more to undo
+# than after "HC died", and a hang would mean a forced restart.
+confirm_reset() {
+  local answer=""
+  echo "After a Host System Error the kernel still holds every device, so this reset has more to undo than after \"HC died\"."
+  echo "Save your work in other windows first. If the reset hangs for more than a minute, or USB stays down, restart the laptop."
+  read -r -p "Type YES to reset the controller, or anything else to stop: " answer
+  [ "${answer}" = YES ]
+}
+
+main() {
+  local word stopped=0
+  case "${1:-}" in
+    "" | --check) ;;
+    -h | --help)
+      usage
+      return 0
+      ;;
+    *)
+      echo "Unknown option: $1. Run it with --help to see its options." >&2
+      return 2
+      ;;
+  esac
+  if [ "$(id -u)" = 0 ]; then
+    echo "Run this as yourself, not with sudo. It asks for sudo itself." >&2
+    return 2
+  fi
+  word="$(last_word)"
+  case "${word}" in
+    *"HC died"*)
+      echo "The system gave up on the main USB controller. The kernel's last line about it: ${word}"
+      ;;
+    *"Host System Error"*)
+      stopped=1
+      echo "The main USB controller stopped itself. The kernel's last line about it: ${word}"
+      echo "The system still lists its devices, but none of them works until the controller is reset."
+      if reset_is_stuck; then
+        echo "A USB device reset is stuck in the kernel. The controller reset would wait on it and never finish, so restart the laptop instead. Nothing changed." >&2
+        return 1
+      fi
+      ;;
+    *"xHCI Host Controller"*)
+      echo "The main USB controller has not failed, so this leaves it alone. Devices connected to it:"
+      list_devices
+      return 0
+      ;;
+    *)
+      echo "The kernel log for this boot says nothing about the main USB controller, so this can't tell whether it failed. Nothing changed." >&2
+      return 1
+      ;;
+  esac
+  if [ "${1:-}" = --check ]; then
+    echo "Devices the system still has on it:"
+    list_devices
+    echo "Run it without --check to restore the controller."
+    return 0
+  fi
+  if [ "${stopped}" = 1 ] && ! confirm_reset; then
+    echo "Nothing changed."
+    return 0
+  fi
+  if ! save_state; then
+    echo "Could not save the controller's state. Nothing changed." >&2
+    return 1
+  fi
+  reset_controller
+}
+
+# Runs only when the file is run, not when a test reads it in with source.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+  exit $?
+fi

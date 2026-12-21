@@ -1,0 +1,411 @@
+# Local Hardware Diagnostic
+
+Shell scripts for two faults of one laptop: its main USB controller stops, and its USB microphone goes silent.
+
+## Overview
+
+This folder belongs to one laptop, a System76 Oryx Pro (model oryp12) running Pop!_OS 22.04. A USB hub connects the laptop's keyboard, trackpad, drawing tablet, webcam, speakers and microphone. Two faults come back on it:
+
+- **The main USB controller stops.** The controller is the part of the laptop, at PCI address `0000:00:14.0`, through which the hub and every device on it reach the system. When it stops, those devices stop together, and they stay stopped until the controller is reset or the laptop restarts.
+- **The microphone goes silent.** The microphone is a Blue Yeti X. It goes silent while Settings still lists it. USB errors are the likely cause.
+
+The scripts in [`bin/`](bin/) are for those moments, and for sending the evidence to System76, the laptop's maker:
+
+| Script | When to run it | What it changes |
+| --- | --- | --- |
+| [`fix-audio.sh`](#fix-the-microphone) | The Yeti X has gone silent | It restarts the audio services, and makes Yeti-Boosted the default microphone when the Yeti X is back |
+| [`restore-usb-controller.sh`](#restore-the-usb-controller) | Every device on the hub has stopped | It resets the main USB controller, with `sudo` |
+| [`collect-usb-ticket-files.sh`](#collect-files-for-system76-support) | System76 support needs the logs | Nothing; it writes one folder and one archive |
+
+The owner runs each script by hand, in a terminal. [`tests/`](tests/) holds tests that run the scripts against stand-in commands, so that no test restarts the audio services or resets the controller. What belongs to the one laptop and its owner, such as the account of each failure, is in a folder named `private/`, which git leaves out, so it reaches no remote such as GitHub ([Configure](#configure)).
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Prerequisites](#prerequisites)
+- [Install](#install)
+- [Usage](#usage)
+  - [Fix the Microphone](#fix-the-microphone)
+    - [What the Check Looks For](#what-the-check-looks-for)
+    - [The USB Report](#the-usb-report)
+    - [Options and Exit Status of fix-audio.sh](#options-and-exit-status-of-fix-audiosh)
+    - [Time Limits](#time-limits)
+  - [Restore the USB Controller](#restore-the-usb-controller)
+    - [What the Reset Does](#what-the-reset-does)
+    - [Options and Exit Status of restore-usb-controller.sh](#options-and-exit-status-of-restore-usb-controllersh)
+  - [Collect Files for System76 Support](#collect-files-for-system76-support)
+- [Configure](#configure)
+  - [Set Up the Private Folder](#set-up-the-private-folder)
+  - [The First Day of the Logs](#the-first-day-of-the-logs)
+  - [The Account of the Failures](#the-account-of-the-failures)
+  - [The Records of the Investigation](#the-records-of-the-investigation)
+  - [Check Before a Push](#check-before-a-push)
+- [Where the Files Go](#where-the-files-go)
+- [Lint & Test](#lint--test)
+- [Development](#development)
+  - [Layout](#layout)
+  - [Conventions of the Scripts](#conventions-of-the-scripts)
+  - [How the Tests Keep Clear of the Laptop](#how-the-tests-keep-clear-of-the-laptop)
+
+---
+
+## Prerequisites
+
+The scripts are written for the one laptop. They name its hardware: the controller's PCI address, the Yeti X's USB ID (`046d:0aaf`), and the names the laptop's audio set-up gives its microphones. They are of use on another computer only where those match.
+
+The scripts use these, all of which this laptop has:
+
+- **Bash**, the shell the scripts are written in.
+- **systemd**, the system manager of Pop!_OS. Its `journalctl` reads the system log, where the kernel and the audio services write their messages. Its `systemctl` restarts services. `udevadm` is the command of its device manager, which keeps a record of every device the system knows.
+- **PipeWire**, the audio system of Pop!_OS, an outside project. Three of its services run for each user, and this README calls them the audio services: `pipewire` carries the sound, `wireplumber` decides which device connects to which, and `pipewire-pulse` serves the apps that speak the older PulseAudio protocol. PipeWire's `pw-link` lists the connections between audio devices, and WirePlumber's `wpctl` lists the devices.
+- **PulseAudio's command-line tools** (the package `pulseaudio-utils`). `pactl` asks the audio services what they hold and sets the default microphone. `parec` records from a microphone.
+- **`lsusb`** (the package `usbutils`) and **`lspci`** (`pciutils`), which list the USB devices and the laptop's internal devices.
+- **`getopt`** (`util-linux`), which reads a script's options, **`timeout`** (GNU coreutils), which stops a command that runs past a number of seconds, and **`awk`**, which picks the facts out of the other commands' output.
+- **`tar`** and **`xz`**, which pack a folder into one archive, and **`zgrep`** (the package `gzip`), which reads the package manager's logs. `collect-usb-ticket-files.sh` alone uses them.
+- **`sudo`**, for `restore-usb-controller.sh` alone.
+
+`fix-audio.sh` also needs **Yeti-Boosted**, this laptop's own addition to its audio set-up. It is a PipeWire filter, defined in `~/.config/pipewire/pipewire.conf.d/yeti-boosted.conf`, outside this folder. The filter listens to the Yeti X through a stream named `yeti_boosted_capture`, multiplies the sound by 8 (`"Gain 1" = 8.0` in that file), and offers the result as a microphone named Yeti-Boosted (`yeti_boosted`). Apps use that microphone, and it is the default one.
+
+The tests need three more:
+
+- **Node.js** 24 or later, the JavaScript runtime. The tests use its built-in test runner, `node --test`, and no package from npm.
+- **ShellCheck**, an outside lint tool for shell scripts (<https://www.shellcheck.net/>). Without it, the tests skip the lint and say so.
+- **Git**, the version-control tool, for the tests of `.gitignore`, the file in which git reads what to leave out. Without it, those tests are skipped and say so.
+
+---
+
+## Install
+
+There is nothing to install or build. Each script runs from this folder with `bash` and the script's path, as [Usage](#usage) shows, so none needs to be marked executable.
+
+---
+
+## Usage
+
+### Fix the Microphone
+
+When the Yeti X goes silent, a restart of the audio services sometimes brings it back, and sometimes the cause is a USB fault that no such restart mends. `bin/fix-audio.sh`, this folder's script for that moment, saves a log of what the system looked like, restarts the audio services, and then checks whether the Yeti X is back, or says what is wrong.
+
+```bash
+bash ~/code/local-hardware-diagnostic/bin/fix-audio.sh
+```
+
+It needs no password, and it refuses to run with `sudo`. In order, it:
+
+1. Saves a log in `~/logs/audio/`, named for the local date and time at which it started. The log holds the kernel's and the audio services' messages from the last three hours, the USB devices, the audio devices and how they connect, the programs using audio, and the microphone levels.
+2. Restarts the audio services with one command: `systemctl --user restart wireplumber pipewire pipewire-pulse`.
+3. Waits for the microphones to come back, asking up to 15 times, one second apart, whether the audio services list both Yeti-Boosted and the Yeti X. Then it checks Yeti-Boosted, as [What the Check Looks For](#what-the-check-looks-for) describes. When the check passes, it makes Yeti-Boosted the default microphone. When it does not, it says what is wrong.
+4. Lists the apps to close completely and open again. An app that was connected to the audio services before the restart has lost every microphone until then. The list leaves out the programs of the desktop and of the audio services, which find the audio services again by themselves, and it marks each app that had a microphone open. When the audio services gave no list before the restart, the script says so, and says to close and reopen each app that uses a microphone.
+
+Steps 2 to 4 run whatever the check before the restart finds, so the script restarts the audio services even when Yeti-Boosted already works. [`--log-only`](#options-and-exit-status-of-fix-audiosh) runs the check without the restart.
+
+#### What the Check Looks For
+
+Yeti-Boosted keeps giving sound when the Yeti X is gone, because the audio services then connect it to another microphone, such as the webcam's. So sound from Yeti-Boosted does not show that the Yeti X works. The check asks three things instead: whether the Yeti X gives the audio services a microphone, whether that microphone is the one connected to Yeti-Boosted, and whether Yeti-Boosted picks up sound.
+
+To measure sound, the script listens for 2 seconds to Yeti-Boosted and for 2 seconds to the Yeti X itself, once before the restart and once after it, or once in all with `--log-only`. Sound means at least one sample that is not zero, so the hiss of a quiet room counts. A microphone that is muted or cut off gives samples of zero, or no data at all. The script keeps the levels, as the loudest moment and the average in decibels, and nothing it hears.
+
+The check ends in one of eight findings:
+
+| What the check finds | What the script says | [USB report](#the-usb-report) |
+| --- | --- | --- |
+| The Yeti X feeds Yeti-Boosted, which picks up sound | The levels. After the restart, it then makes Yeti-Boosted the default microphone | No |
+| The audio services do not answer | `The audio services do not answer.` | No |
+| The audio services list no Yeti-Boosted | That Yeti-Boosted does not exist, and where its definition is | No |
+| The Yeti X gives the audio services no microphone | That, and the microphone Yeti-Boosted is carrying in its place, if there is one | Yes |
+| The Yeti X's microphone is listed, but another microphone, or none, is connected to Yeti-Boosted | Both microphones' names, and that this is a wrong connection inside the audio services | No |
+| The Yeti X feeds Yeti-Boosted, which gives no sound and is muted in the sound settings | That, and the command that unmutes it | No |
+| The Yeti X gives sound and feeds Yeti-Boosted, which gives none and is not muted | That Yeti-Boosted's volume may be at zero | No |
+| The Yeti X feeds Yeti-Boosted, and neither gives sound | That, and that a Yeti X muted with its own button, its light red, is also silent | Yes |
+
+Only the first finding, followed by Yeti-Boosted becoming the default microphone, ends a repair with exit status 0.
+
+#### The USB Report
+
+A USB fault can take the Yeti X's microphone away or leave it silent, and the kernel's messages show such a fault where the audio services' own messages do not. So for the two findings marked "Yes" above, the script reads the kernel's messages from the last three hours, with the device manager's list of USB devices, and prints a report. The report opens with one line, the first of these that applies:
+
+1. `Likely USB fault: a USB controller has stopped working.` The kernel logged `Host System Error` or `HC died` about a controller and has not logged that controller's start, `new USB bus registered`, since. The report then says that `restore-usb-controller.sh` resets the main controller.
+2. `Likely USB fault: the system does not list the Yeti X as a USB device, so it is unplugged or has dropped off USB.`
+3. `Likely USB fault: the Yeti X is giving USB errors.` The kernel logged errors at the Yeti X's port.
+4. `Likely USB fault: USB errors on a controller or on other devices.`
+5. `The kernel logged no USB errors in the last three hours, so USB may not be the cause.`
+
+Under that line the report names each controller that stopped, with the time and whether it has started again. Then it lists each kind of error with its count and the times of the first and the last: memory accesses by a USB controller that the system blocked (the kernel's `DMAR` lines), data transfers a controller lost track of, device resets, setup commands that failed, and hub ports that could not start a device. Last, it gives the count for each device, by name and port, in the order each first gave an error. Disconnects are listed and not counted as errors, since unplugging a device logs one too.
+
+When the kernel log gives no answer within its [time limit](#time-limits), the script prints `The kernel log gave no answer, so this cannot say whether USB is the cause.` in place of the report. When the device manager gives no answer, the report says it cannot tell whether the system lists the Yeti X.
+
+#### Options and Exit Status of fix-audio.sh
+
+| Option | What it does |
+| --- | --- |
+| `--log-only` | Saves the log and prints what the check finds, with the USB report when it applies. It restarts nothing and changes no setting, and it prints `Nothing was restarted or changed.` |
+| `-h`, `--help` | Prints the script's opening comment, which is its help, and does nothing else |
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | After the restart, Yeti-Boosted picks up sound from the Yeti X and is the default microphone. Or `--log-only` or `--help` ran |
+| 1 | The log could not be saved, the restart command failed or passed its time limit, the check after the restart did not pass, or Yeti-Boosted could not be made the default microphone |
+| 2 | An unknown option, an argument that is not an option, or the script was run with `sudo` |
+
+The log could not be saved when its folder or file cannot be made, or when a log of the same name exists, which takes two runs started in the same second.
+
+#### Time Limits
+
+A USB device that does not answer can make a command that reads it wait without end, which is the state the laptop is in when this script is needed. So every command that reads the system log, the devices or the audio services runs under a time limit: 20 seconds for a read of the system log (`JOURNAL_LIMIT_SECONDS`), 5 seconds for any other (`QUERY_LIMIT_SECONDS`), and 120 seconds for the restart of the audio services (`RESTART_LIMIT_SECONDS`). A command still running at its limit is stopped, and its place in the log gets a line such as `(no answer within 5 seconds, so it was stopped: lsusb -t)`.
+
+These limits, the three hours the messages reach back (`LOG_SINCE`), the 2 seconds of each listen (`LISTEN_SECONDS`) and the 15 checks for the microphones (`SETTLE_SECONDS`) are constants at the top of `bin/fix-audio.sh`. No option or setting changes them.
+
+### Restore the USB Controller
+
+When the main USB controller stops, every device on the hub stops with it, and unplugging or plugging in a device changes nothing. `bin/restore-usb-controller.sh`, this folder's script for that moment, resets the controller without a restart of the laptop, which keeps the open windows and the work in them.
+
+```bash
+# Says what the script would do, and changes nothing:
+bash ~/code/local-hardware-diagnostic/bin/restore-usb-controller.sh --check
+
+# Resets the controller, if it has failed:
+bash ~/code/local-hardware-diagnostic/bin/restore-usb-controller.sh
+```
+
+A reset of a working controller would cut off every device on it for a moment. So the script first reads the kernel's messages since the laptop last started, and goes by the kernel's last line about the controller:
+
+| The kernel's last line about the controller | What the script does |
+| --- | --- |
+| `HC died`: the system gave up on the controller, and every device on it disconnected | Saves the controller's state, then resets the controller |
+| `WARNING: Host System Error`: the controller stopped itself, and the system still lists its devices though none works | When the kernel has since logged a task stuck in a USB device reset, it says so and exits 1, because the controller reset would wait on that task and never finish, and a restart is then the way back. Otherwise it asks for a typed `YES`. With exactly `YES` it saves the state and resets the controller. With anything else it prints `Nothing changed.` |
+| `xHCI Host Controller`: the controller started, and has not failed since | Lists the devices on the controller and leaves it alone |
+| None of these | Says it cannot tell whether the controller failed, and exits 1 |
+
+The typed `YES` is asked for only after a `Host System Error`. The kernel then still holds every device, so the reset has more to undo than after `HC died`, and a reset that hangs means a forced restart. Save the work in other windows before typing it. If the reset hangs for more than a minute, or USB stays down, restart the laptop.
+
+Run the script as yourself, not with `sudo`. It asks for the password itself, once, at the reset.
+
+#### What the Reset Does
+
+The reset erases the controller's state, so the script first saves it in `~/logs/usb-evidence/`: the controller's PCI status, its driver and power state, and the devices the system still has on it. If the state cannot be saved, the script stops there and changes nothing.
+
+The reset itself is two writes, which disconnect the controller from its driver and connect it again:
+
+```bash
+echo 0000:00:14.0 | sudo tee /sys/bus/pci/drivers/xhci_hcd/unbind
+echo 0000:00:14.0 | sudo tee /sys/bus/pci/drivers/xhci_hcd/bind
+```
+
+If the first write fails, the script does not make the second. After the second, it waits up to 15 seconds for the device manager to finish with the devices it finds (`udevadm settle --timeout=15`), then prints the kernel's last line about the controller and the devices on it. Devices behind the hub can take a few more seconds to appear.
+
+#### Options and Exit Status of restore-usb-controller.sh
+
+| Option | What it does |
+| --- | --- |
+| `--check` | Says whether the controller has failed and can be reset, and lists its devices. It changes nothing |
+| `-h`, `--help` | Prints the script's opening comment, which is its help, and does nothing else |
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | The controller was reset, or it had not failed, or `YES` was not typed. Or `--check` found a controller that can be reset, or `--help` ran |
+| 1 | The kernel log says nothing about the controller, a device reset is stuck in the kernel, the state could not be saved, or one of the two writes failed |
+| 2 | An unknown option, or the script was run with `sudo` |
+
+This script is for the owner to run. Under the owner's [working rules](#the-records-of-the-investigation) for this folder, Claude never resets a USB controller.
+
+### Collect Files for System76 Support
+
+A support ticket about these faults needs the kernel's messages around each failure and the details of the laptop. `bin/collect-usb-ticket-files.sh`, this folder's script for gathering them, writes them into one folder and packs the folder into one archive to attach to the ticket. It changes nothing else and needs no password.
+
+```bash
+bash ~/code/local-hardware-diagnostic/bin/collect-usb-ticket-files.sh
+```
+
+It writes the folder `system76-usb-ticket-` followed by the local date and time, and an archive of the same name ending in `.tar.xz`, both in the home folder. The folder holds:
+
+| File | What it holds |
+| --- | --- |
+| `README.txt` | When the files were collected and from which computer, then the owner's [account of the failures](#the-account-of-the-failures), then a list of these files |
+| `key-lines.txt` | The kernel's lines for each failure of a USB controller, then every USB controller error, device reset, disconnect and sleep, in time order |
+| `kernel-log.txt` | Every kernel message the system log still holds from the [first day of the logs](#the-first-day-of-the-logs) on, across restarts |
+| `power-and-sleep.txt` | Lid, power button, sleep and restart events from that day on |
+| `restarts.txt` | When each of the laptop's last 30 starts began and ended |
+| `system.txt` | The model, firmware, operating system, kernel, sleep settings and graphics mode |
+| `usb-devices.txt` | The USB devices and hubs connected when the script ran |
+| `pci-devices.txt` | The laptop's internal devices and the driver each uses |
+| `package-history.txt` | The last 100 installs and upgrades of the kernel, firmware and drivers |
+
+The script reads two files from `private/`: its settings file, for the first day of the logs, and the account. It runs without either, as [Configure](#configure) describes.
+
+Four things to know before sending the archive:
+
+- The account in `README.txt` is the text of `private/ticket-account.txt` as it stood when the script ran. A failure that the account does not tell is in `key-lines.txt` and `kernel-log.txt`, and not in `README.txt`.
+- `key-lines.txt` does not pick out the kernel's `DMAR` lines, which report a memory access the system blocked. They are in `kernel-log.txt`.
+- The files carry the computer's name: `README.txt` and `system.txt` state it, and every line of the kernel log has it. The script asks the system for the name as it runs, so no file that git tracks holds it.
+- The script takes no options, and gives its commands no time limit. `lsusb -t` waits for as long as a USB device does not answer, and the script waits with it. Ctrl+C stops the script, and leaves the folder with the files written so far.
+
+The script exits with status 1 when it cannot find the folder it is in, when its settings file is wrong, or when it cannot create the folder or the archive. It exits with 0 otherwise.
+
+---
+
+## Configure
+
+Nothing that git tracks in this folder names the owner or the computer, or tells when the laptop failed. What belongs to the one laptop and its owner is in `private/`. `.gitignore`, the file in which git reads what to leave out, lists that folder, so git neither tracks its files nor sends them to a remote such as GitHub. `private.example/` is tracked, and holds an example of each private file that a script reads.
+
+| In `private/` | What it holds | Read by |
+| --- | --- | --- |
+| `collect-usb-ticket-files.conf` | One setting, [`LOGS_SINCE`](#the-first-day-of-the-logs) | `collect-usb-ticket-files.sh` |
+| `ticket-account.txt` | The owner's [account of the failures](#the-account-of-the-failures), for System76 | `collect-usb-ticket-files.sh` |
+| `documentation/` | The [records of the investigation](#the-records-of-the-investigation) | No script |
+
+`fix-audio.sh` and `restore-usb-controller.sh` read nothing from `private/` and have no settings.
+
+### Set Up the Private Folder
+
+A copy of this folder that comes from a remote has no `private/`. To make one, copy the examples and edit the copies:
+
+```bash
+cd ~/code/local-hardware-diagnostic
+cp -r private.example private
+```
+
+`collect-usb-ticket-files.sh` looks for `private/` beside the `bin/` folder it is in, wherever it is run from. Without the folder, or without either of its two files, the script still runs, and it prints a line for each of the two that it does not find.
+
+### The First Day of the Logs
+
+The system log can reach back for weeks, and a ticket needs the stretch that holds the failures, with some normal running before them to compare against. `LOGS_SINCE`, the one setting of `collect-usb-ticket-files.sh`, names the first day of that stretch. It goes in `private/collect-usb-ticket-files.conf`, on a line of its own:
+
+```ini
+LOGS_SINCE=2026-01-15
+```
+
+The day is written as the year, the month and the day. The script collects the kernel's messages, and the lid, power-button and sleep events, from 00:00:00 on that day in the laptop's local time. In the file, a line that begins with `#` is a comment, and blank lines are skipped. When the file gives `LOGS_SINCE` more than once, the last one counts.
+
+| The settings file | What the script does |
+| --- | --- |
+| Gives `LOGS_SINCE` as a day the calendar has | Collects from that day on |
+| Does not exist, or gives no `LOGS_SINCE` | Collects from 30 days before the day it runs, and prints `No LOGS_SINCE setting was found in`, the file's path and the day the logs start. The 30 is `DEFAULT_DAYS_OF_LOGS`, a constant at the top of the script |
+| Gives a `LOGS_SINCE` that is not such a day, such as `2026-02-31`, `tomorrow` or nothing | Prints what the file gives, on standard error, and exits with status 1. It has then read no log and written no file |
+| Has a line that is not a comment, blank or `LOGS_SINCE=` | The same, with the line and its number |
+
+### The Account of the Failures
+
+The logs do not say what the owner saw, what has been tried or what is usually plugged in, and a support engineer reads `README.txt` first. `private/ticket-account.txt` is the owner's account of those things, as plain text. The script copies it into `README.txt` word for word, between the opening lines and the list of files, so the file holds the account and nothing else: no comments and no settings. Bring it up to date after a failure, before running the script.
+
+The example has four headings: `WHAT HAPPENS`, `WHEN IT HAPPENED`, `WHAT HAS BEEN TRIED` and `USUALLY CONNECTED`. Whenever the script copies an account in, `usb-devices.txt` says that `README.txt` lists what is usually connected, so keep the last of the four.
+
+When the file does not exist, is empty or cannot be read, `README.txt` says `None was given with these files.` under the heading `THE ACCOUNT OF THE FAILURES`, `usb-devices.txt` leaves that sentence out, and the script prints `No account of the failures could be read from` and the file's path.
+
+### The Records of the Investigation
+
+`private/documentation/` holds the owner's dated records: hand-offs, which say what is known and what to do next, and reports of what was found. Each says how things stood on its date, so a later one corrects an earlier one. They name the computer and the owner's user name and give the time of each failure, which is why they are private. No script reads them.
+
+One of them, `oryx-pro-usb-handoff.md`, holds the owner's working rules for any work in this folder, in its section "Working rules".
+
+### Check Before a Push
+
+In a git repository of this folder, two commands show that the private files stay on the laptop:
+
+```bash
+git check-ignore -v private/ticket-account.txt   # prints the line of .gitignore that leaves it out
+git ls-files private                             # prints nothing: git tracks no file in private/
+```
+
+`tests/gitignore.test.js` asks git the first of these about each kind of private file, and checks that git does track `private.example/`.
+
+---
+
+## Where the Files Go
+
+| Script | What it writes | Where |
+| --- | --- | --- |
+| `fix-audio.sh` | One log a run | `~/logs/audio/`, as the date, the time and `-fix-audio.txt`, such as `2026-03-14-130544-fix-audio.txt` |
+| `restore-usb-controller.sh` | The controller's state, before each reset | `~/logs/usb-evidence/`, as the date, the time and `-state-before-controller-reset.txt`, such as `2026-03-14-1305-state-before-controller-reset.txt` |
+| `collect-usb-ticket-files.sh` | One folder and one archive a run | The home folder, as `system76-usb-ticket-` and the date and time, such as `system76-usb-ticket-2026-03-14-1305` |
+
+The dates and times in these names are the laptop's local time. Inside the files, each line from the system log carries its own time, with its offset from UTC.
+
+The files hold lines from the system log, which carry the computer's name, and a log from `fix-audio.sh` names the apps that were using audio. Read a file before sending it to anyone.
+
+---
+
+## Lint & Test
+
+No test restarts the audio services, asks for `sudo` or resets the controller: each runs a script against stand-in commands, as [How the Tests Keep Clear of the Laptop](#how-the-tests-keep-clear-of-the-laptop) describes. Run them from this folder:
+
+```bash
+node --test tests/*.test.js                 # every test, with the shell lint among them
+shellcheck bin/*.sh tests/stand-ins/*.sh    # the shell lint alone
+```
+
+The tests check each script's exit status, what it prints, the commands it would have run and the files it saves. `tests/shell-lint.test.js` checks that every script in `bin/` and `tests/stand-ins/` parses (`bash -n`) and passes ShellCheck with no finding. `tests/gitignore.test.js` checks that git leaves the private files out. One test takes 5 seconds: it waits for `fix-audio.sh` to stop, at its 5-second limit, a stand-in `lsusb -t` that gives no answer for 60 seconds.
+
+The JavaScript in `tests/` is in the default format of Prettier, an outside code formatter (<https://prettier.io/>), and this README passes markdownlint, an outside lint tool for Markdown (<https://github.com/DavidAnson/markdownlint>), under LP Ranger's rules. This folder installs no tools, so both checks need the tools from elsewhere, such as the copies that LP Ranger, another of the owner's projects, installs:
+
+```bash
+lp_ranger=~/code/lp-ranger-project/lp-ranger
+node "$lp_ranger/node_modules/prettier/bin/prettier.cjs" --check "tests/**/*.js"
+node "$lp_ranger/node_modules/markdownlint-cli2/markdownlint-cli2-bin.mjs" --config "$lp_ranger/.markdownlint-cli2.jsonc" README.md
+```
+
+---
+
+## Development
+
+### Layout
+
+```text
+local-hardware-diagnostic/
+├── .gitignore                           # Leaves private/ out of git
+├── README.md
+├── bin/
+│   ├── collect-usb-ticket-files.sh      # Gathers logs and details for a System76 ticket
+│   ├── fix-audio.sh                     # Restarts the audio services and checks the Yeti X
+│   └── restore-usb-controller.sh        # Resets the main USB controller
+├── private/                             # The one laptop's own files, which git leaves out
+│   ├── collect-usb-ticket-files.conf    # The setting LOGS_SINCE
+│   ├── ticket-account.txt               # The owner's account of the failures
+│   └── documentation/                   # Dated records of the investigation
+├── private.example/                     # An example of each private file a script reads
+│   ├── collect-usb-ticket-files.conf
+│   └── ticket-account.txt
+└── tests/
+    ├── collect-usb-ticket-files.test.js # collect-usb-ticket-files.sh: its settings and the account
+    ├── fix-audio.test.js                # fix-audio.sh: options, the repair, the log
+    ├── fix-audio-usb-report.test.js     # fix-audio.sh: what it says about USB
+    ├── gitignore.test.js                # That git leaves the private files out
+    ├── restore-usb-controller.test.js   # restore-usb-controller.sh
+    ├── shell-lint.test.js               # bash -n and ShellCheck on every script
+    ├── fixtures/                        # Made-up output of pactl and udevadm
+    ├── helpers/
+    │   ├── audio-scene.js               # Runs fix-audio.sh against a made-up audio state
+    │   └── sandbox.js                   # The folder a script is run in
+    └── stand-ins/
+        └── commands.sh                  # Plays every command a test keeps from the laptop
+```
+
+### Conventions of the Scripts
+
+`fix-audio.sh` and `restore-usb-controller.sh` share these, and a new script follows them:
+
+- **The opening comment is the help.** `--help` and `-h` print it, so the help and the comment cannot differ. It leads with what the script is for, then when to use it, what it does, how to run it, its options and its exit codes.
+- **Exit status 0, 1 or 2.** 0 when the script did its work or had none to do, 1 when it could not, and 2 for a wrong use: an unknown option, or a run with `sudo`. Messages about a wrong use go to standard error.
+- **A command that reads a USB device has a time limit**, because a USB device that does not answer makes such a command wait.
+- **Records go under `~/logs/`**, in a folder for their kind, in files named for the date and time.
+- **`main` runs only when the script is run.** Read in with `source`, the file runs no command. A test checks this for `fix-audio.sh`.
+- **Each script passes ShellCheck with no finding, and has tests** that run it against stand-in commands.
+
+`collect-usb-ticket-files.sh` differs: it takes no options, gives its commands no time limit and writes to the home folder. It runs when it is read in, having no `main`. Its tests cover how it reads its settings and the account, and not what it picks out of the logs.
+
+The form of the tests and of this README follows LP Ranger's conventions (`CLAUDE.md` and `docs/claude/` in that project): tests on Node's test runner with a JSDoc header to each file, a README that leads each topic with its context and describes the scripts as they are.
+
+### How the Tests Keep Clear of the Laptop
+
+The scripts restart the owner's audio services and reset a USB controller, so a test must never run their commands for real. Each test runs a script in a sandbox, made by `tests/helpers/sandbox.js`: a folder in the system's temp directory, named `local-hardware-diagnostic-test-` with the test's purpose and a random ending, which holds three folders.
+
+- **`stub/`** holds a launcher for each command the test stands in for, such as `systemctl`, `sudo` and `pactl`. Each launcher runs `tests/stand-ins/commands.sh`, which plays the command. It appends the command's name and arguments to one file, so that a test can say what the script would have run, and it answers from fixtures, files that hold made-up output. The stand-in for `sudo` records what it was given to write, and writes nothing.
+- **`real/`** holds links to the system tools the script needs and that change nothing, such as `awk` and `timeout`. They are taken from `/usr/bin`, `/bin`, `/usr/sbin` and `/sbin`, never from the developer's own `PATH`. The sandbox refuses to link a command that can change the laptop or that reads its devices, audio services or system log, such as `sudo`, `systemctl`, `pactl` and `journalctl`.
+- **`home/`** is what the script sees as the home folder, so its logs land there and never in the owner's `~/logs/`.
+
+The script runs with a `PATH` of `stub/` and `real/` and nothing else. A command that is in neither is not found, and the script fails where the test can see it. In every sandbox the clock reads 2026-03-14 13:05:44 UTC, a made-up moment, so the names of the files a script saves are the same in each run. Every sandbox is removed when the test process exits.
+
+The tests of `fix-audio.sh` describe the audio services twice, as two scenes: one for before the restart and one for after it (`tests/helpers/audio-scene.js`). The stand-in for `systemctl` moves a run from the first scene to the second only when it is given exactly the restart command of step 2. Every run that helper makes fails its test if the script ran `sudo`.
+
+`collect-usb-ticket-files.sh` looks for `private/` beside its own `bin/` folder. So its tests run a copy of the script, in a `project/bin/` folder inside the sandbox, with a made-up `project/private/` beside it, and the owner's own `private/` is never read.
+
+Two things still come from the laptop, both read-only. `restore-usb-controller.sh` reads the list of USB devices from the system's own files, so its tests check what it decides and what it would write, and not that list. `collect-usb-ticket-files.sh` reads the model, the operating system and the kernel's options from the system's own files into `system.txt`, which no test checks and which is removed with the sandbox.

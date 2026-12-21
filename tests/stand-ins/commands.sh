@@ -1,0 +1,215 @@
+#!/bin/bash
+#
+# commands.sh
+#
+# Stands in, in tests, for the commands that this project's scripts run
+# and that a test must keep away from the laptop: the ones that restart
+# the audio services, ask for sudo, or read the laptop's own devices,
+# audio services, system log, clock, name and package history.
+#
+# A sandbox (tests/helpers/sandbox.js) puts one launcher per command in
+# its stub/ folder, named for the command, and the launcher runs this
+# file with the command's name in ${PLAYS}, which decides the command it
+# plays. Each run first appends the name and the arguments to the file
+# ${STUB_CALLS}, so that a test can say what the script under test would
+# have run.
+#
+# What a command answers comes from fixtures, files named for what they
+# hold: the test's own copy in the sandbox folder ${SANDBOX} when it
+# wrote one, or else the shared copy in ${FIXTURES}, tests/fixtures/.
+# The audio commands answer from the fixtures of one of two phases:
+# "before" until the stand-in for systemctl has restarted the audio
+# services, and "after" from then on.
+#
+# A test changes how a command behaves by writing a marker, an empty
+# file, into the sandbox folder:
+#   no-service.<phase>   pactl fails, as when the audio services give no
+#                        answer
+#   fail-restart         systemctl fails
+#   fail-set-default     pactl cannot set the default microphone
+#   lsusb-tree-hangs     "lsusb -t" gives no answer for 60 seconds
+#   no-device-manager    "udevadm info" fails
+#   no-kernel-log        journalctl fails when asked for kernel messages
+#   fail-unbind          sudo fails when asked to write to .../unbind
+#   fail-bind            sudo fails when asked to write to .../bind
+
+set -u
+
+# Prints a fixture by name, or nothing when neither the sandbox nor the
+# shared folder has one.
+fixture() {
+  if [ -e "${SANDBOX}/$1" ]; then
+    cat "${SANDBOX}/$1"
+  elif [ -e "${FIXTURES}/$1" ]; then
+    cat "${FIXTURES}/$1"
+  fi
+}
+
+# Prints the phase the run is in: "before" or "after" the restart of the
+# audio services.
+phase() {
+  if [ -e "${SANDBOX}/restarted" ]; then
+    echo after
+  else
+    echo before
+  fi
+}
+
+# The clock: every format the scripts ask for, at one fixed moment. A
+# call with -d converts a date that the script names, which reads no
+# clock, so the real date answers it, in UTC.
+play_date() {
+  if [ "${1:-}" = -d ]; then
+    TZ=UTC exec "${REAL_DATE}" "$@"
+  fi
+  case "$*" in
+    "+%F") echo "2026-03-14" ;;
+    "+%F %T") echo "2026-03-14 13:05:44" ;;
+    "+%F %T %Z") echo "2026-03-14 13:05:44 UTC" ;;
+    "+%Y-%m-%d-%H%M") echo "2026-03-14-1305" ;;
+    "+%Y-%m-%d %H:%M %Z") echo "2026-03-14 13:05 UTC" ;;
+    "+%B %-d, %Y at %-I:%M %p %Z") echo "March 14, 2026 at 1:05 PM UTC" ;;
+    *)
+      echo "The stand-in for date has no answer for: $*" >&2
+      return 64
+      ;;
+  esac
+}
+
+# The system log: one start of the computer for "--list-boots", the
+# audio services' messages for "--user", the lid and sleep events for
+# "-u systemd-logind", and the kernel's messages for anything else.
+play_journalctl() {
+  case "$*" in
+    *--list-boots*) echo " 0 0123456789abcdef0123456789abcdef Thu 2026-03-12 03:00:01 UTC—Sat 2026-03-14 13:05:44 UTC" ;;
+    *--user*) fixture audio.log ;;
+    *"-u systemd-logind"*) fixture logind.log ;;
+    *)
+      if [ -e "${SANDBOX}/no-kernel-log" ]; then
+        return 1
+      fi
+      fixture kernel.log
+      ;;
+  esac
+}
+
+# The USB device list, which can hang as it does while a hub holds a
+# device's lock.
+play_lsusb() {
+  if [ "${1:-}" = -t ] && [ -e "${SANDBOX}/lsusb-tree-hangs" ]; then
+    exec "${REAL_SLEEP}" 60
+  fi
+  echo "Bus 001 Device 032: ID 046d:0aaf Blue Microphones Yeti X"
+}
+
+# The audio services, as pactl shows them.
+play_pactl() {
+  if [ -e "${SANDBOX}/no-service.$(phase)" ]; then
+    echo "Connection failure: Connection refused" >&2
+    return 1
+  fi
+  case "$*" in
+    "list short sources") fixture "sources.$(phase)" ;;
+    "list short sinks") printf '55\talsa_output.pci-0000_00_1f.3.analog-stereo\tPipeWire\ts32le 2ch 48000Hz\tSUSPENDED\n' ;;
+    "list clients") fixture pactl-clients.txt ;;
+    "list source-outputs") fixture pactl-source-outputs.txt ;;
+    "list cards") fixture pactl-cards.txt ;;
+    "get-default-source") echo yeti_boosted ;;
+    "get-source-mute yeti_boosted") fixture "mute.$(phase)" ;;
+    "set-default-source yeti_boosted") [ ! -e "${SANDBOX}/fail-set-default" ] ;;
+    *)
+      echo "The stand-in for pactl has no answer for: $*" >&2
+      return 64
+      ;;
+  esac
+}
+
+# A microphone: the sound fixture for the device asked for, as raw
+# samples, or no data when the test wrote none.
+play_parec() {
+  local word device=""
+  for word in "$@"; do
+    case "${word}" in
+      --device=*) device="${word#--device=}" ;;
+    esac
+  done
+  fixture "sound.${device}.$(phase)"
+}
+
+# sudo: records what it was given to write, and runs nothing.
+play_sudo() {
+  printf '%s\n' "sudo was given: $(cat)" >> "${STUB_CALLS}"
+  case "$*" in
+    *unbind) [ ! -e "${SANDBOX}/fail-unbind" ] ;;
+    *bind) [ ! -e "${SANDBOX}/fail-bind" ] ;;
+  esac
+}
+
+# The restart of the audio services, which moves the run to its "after"
+# phase. Asked whether a sleep unit is enabled, it answers that the unit
+# is masked.
+play_systemctl() {
+  if [ "${1:-}" = is-enabled ]; then
+    echo masked
+    return 0
+  fi
+  if [ "$*" = "--user restart wireplumber pipewire pipewire-pulse" ]; then
+    : > "${SANDBOX}/restarted"
+  fi
+  if [ -e "${SANDBOX}/fail-restart" ]; then
+    echo "Failed to restart pipewire.service: Unit pipewire.service not found." >&2
+    return 1
+  fi
+}
+
+# The device manager: its records for "info", and nothing to wait for on
+# "settle".
+play_udevadm() {
+  if [ "${1:-}" != info ]; then
+    return 0
+  fi
+  if [ -e "${SANDBOX}/no-device-manager" ]; then
+    return 1
+  fi
+  fixture udev-export-db.txt
+}
+
+# The computer's name for "-n", and its name and kernel for anything else.
+play_uname() {
+  if [ "${1:-}" = -n ]; then
+    echo laptop
+  else
+    echo "Linux laptop 7.2.15-generic #1 SMP PREEMPT_DYNAMIC x86_64 GNU/Linux"
+  fi
+}
+
+# Records the call, then plays the command ${PLAYS} names.
+main() {
+  local name="${PLAYS}"
+  printf '%s\n' "${name}${*:+ $*}" >> "${STUB_CALLS}"
+  case "${name}" in
+    date) play_date "$@" ;;
+    id) echo "${STUB_UID:-1000}" ;;
+    journalctl) play_journalctl "$@" ;;
+    lspci) echo "00:14.0 USB controller: Intel Corporation Raptor Lake USB 3.2 Gen 2x2 (20 Gb/s) XHCI Host Controller" ;;
+    lsusb) play_lsusb "$@" ;;
+    pactl) play_pactl "$@" ;;
+    parec) play_parec "$@" ;;
+    pw-link) fixture "links.$(phase)" ;;
+    sleep) ;;
+    sudo) play_sudo "$@" ;;
+    systemctl) play_systemctl "$@" ;;
+    udevadm) play_udevadm "$@" ;;
+    uname) play_uname "$@" ;;
+    uptime) echo " 13:05:44 up 2 days,  7:30,  1 user,  load average: 0.10, 0.20, 0.30" ;;
+    wpctl) echo "PipeWire 'pipewire-0' [1.0.3]" ;;
+    zgrep) echo "2026-02-03 09:12:44 install linux-image-7.2.15-generic:amd64 <none> 7.2.15" ;;
+    *)
+      echo "commands.sh was run as ${name}, a command it does not play." >&2
+      return 64
+      ;;
+  esac
+}
+
+main "$@"
+exit $?

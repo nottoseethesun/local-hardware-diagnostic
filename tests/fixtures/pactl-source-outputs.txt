@@ -1,0 +1,29 @@
+Source Output #42
+	Driver: PipeWire
+	Owner Module: n/a
+	Client: n/a
+	Source: 170
+	Sample Specification: float32le 2ch 48000Hz
+	Corked: no
+	Mute: no
+	Properties:
+		node.name = "yeti_boosted_capture"
+		node.passive = "true"
+		media.name = "Yeti-Boosted"
+		media.class = "Stream/Input/Audio"
+
+Source Output #77
+	Driver: PipeWire
+	Owner Module: n/a
+	Client: 52
+	Source: 43
+	Sample Specification: float32le 2ch 48000Hz
+	Corked: no
+	Mute: no
+	Properties:
+		client.api = "pipewire-pulse"
+		application.name = "call-engine"
+		application.process.id = "5200"
+		application.process.binary = "chat-app"
+		media.name = "input"
+
