@@ -8,7 +8,7 @@
  *   system, and the report it saves. What the report says of the laptop
  *   is tested in `tests/diagnose-fans-reasons.test.js`.
  *
- *   The script reads the laptop's own processes, sensors and system log.
+ *   The script reads the computer's own processes, sensors and system log.
  *   So no test runs it against the laptop. Each test runs it in a sandbox
  *   (`tests/helpers/sandbox.js`), against a made-up laptop
  *   (`tests/helpers/fan-scene.js`). It then checks the script's exit

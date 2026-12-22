@@ -2,11 +2,13 @@
 #
 # collect-usb-ticket-files.sh
 #
-# Collects the files that System76 support needs for a ticket about this
-# laptop's USB failures. They hold the logs, the laptop's details and the
+# Collects what a support team needs for a ticket about a laptop's USB
+# failures. The files hold the logs, the laptop's details and the
 # owner's account of the failures. The script writes them into one folder
-# in your home folder. It packs that folder into one archive beside it.
-# It changes nothing else, and needs no password.
+# in your home folder. The folder's name starts with the laptop's maker,
+# as the firmware gives it. An example is system76-usb-ticket-. The
+# script packs the folder into one archive beside it. It changes nothing
+# else, and needs no password.
 #
 # Run it on the laptop:
 #   bash ~/code/local-hardware-diagnostic/bin/collect-usb-ticket-files.sh
@@ -35,8 +37,13 @@ set -u
 # The days of logs to collect when no setting names the first day.
 DEFAULT_DAYS_OF_LOGS=30
 
-# Prints the path of the private/ folder, which holds this one computer's
-# own files. It is beside the bin/ folder that this script is in.
+# The folder of the firmware's identity table. It gives the maker, the
+# model and the firmware, which the summary names.
+DMI_FOLDER="/sys/class/dmi/id"
+
+# Prints the path of the private/ folder. It holds the files of one
+# computer and its owner. It is beside the bin/ folder that this script
+# is in.
 private_folder() {
   local script
   script="$(readlink -f -- "${BASH_SOURCE[0]}")" || return 1
@@ -76,6 +83,25 @@ is_a_day() {
   [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && date -d "$1" +%F > /dev/null 2>&1
 }
 
+# One value from the firmware's identity table, or "unknown".
+dmi() {
+  local value=""
+  if [ -r "${DMI_FOLDER}/$1" ]; then
+    value="$(cat "${DMI_FOLDER}/$1" 2>/dev/null)"
+  fi
+  printf '%s' "${value:-unknown}"
+}
+
+# The maker's name, for the name of the folder. It is in lowercase, with
+# a dash in place of each run of other characters. So "System76" stays
+# "system76", and "Dell Inc." becomes "dell-inc".
+maker_in_a_name() {
+  local slug
+  slug="$(dmi sys_vendor | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-')"
+  slug="${slug#-}"
+  printf '%s' "${slug%-}"
+}
+
 if ! private="$(private_folder)"; then
   echo "Could not find the folder this script is in." >&2
   exit 1
@@ -107,7 +133,7 @@ if [ -s "${account}" ] && [ -r "${account}" ]; then
 fi
 
 stamp="$(date +%Y-%m-%d-%H%M)"
-name="system76-usb-ticket-${stamp}"
+name="$(maker_in_a_name)-usb-ticket-${stamp}"
 out="${HOME}/${name}"
 archive="${HOME}/${name}.tar.xz"
 
@@ -129,15 +155,6 @@ fi
 if [ "${account_given}" = 0 ]; then
   echo "No account of the failures could be read from ${account}, so README.txt says that none was given."
 fi
-
-# One value from the firmware's identity table, or "unknown".
-dmi() {
-  local value=""
-  if [ -r "/sys/class/dmi/id/$1" ]; then
-    value="$(cat "/sys/class/dmi/id/$1" 2>/dev/null)"
-  fi
-  printf '%s' "${value:-unknown}"
-}
 
 # --- Model, firmware, operating system, kernel and sleep settings ---------
 
@@ -249,15 +266,16 @@ journalctl _TRANSPORT=kernel --since "${since}" -o short-iso --no-pager \
 # --- README --------------------------------------------------------------
 
 collected="$(date '+%B %-d, %Y at %-I:%M %p %Z')"
+model="$(dmi sys_vendor) $(dmi product_name)"
 
 # README.txt holds the opening lines, then the owner's account, then the
 # list of files. The account goes in word for word. Without one, a short
 # note says that none was given.
 {
   cat <<EOF
-USB FAILURES ON A SYSTEM76 ORYX PRO (oryp12)
+USB FAILURES ON THIS ${model^^} ($(dmi product_version))
 
-These files go with a System76 support ticket. They were collected on
+These files go with a support ticket. They were collected on
 ${collected}, from the computer named $(uname -n). The logs give
 each time with its offset from UTC. The times in this file are the
 laptop's local time.
@@ -300,7 +318,7 @@ cd "${HOME}" || exit 1
 
 if tar -cJf "${archive}" "${name}"; then
   echo
-  echo "Done. Attach this file to your System76 ticket:"
+  echo "Done. Attach this file to your support ticket:"
   echo "  ${archive}  ($(du -h "${archive}" | cut -f1))"
   echo
   echo "The same files are in ${out}, if you want to read them first."

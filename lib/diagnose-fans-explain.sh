@@ -354,17 +354,33 @@ reason_heat() {
     text+=" It sped up to $(grouped "${most}") MHz at times, near its top speed of $(grouped "${top}") MHz: turbo is on in the ${profile} power profile, and those bursts make the most heat."
   fi
   case "${profile,,}" in
-    battery | low-power | power-saver | quiet)
+    battery | low-power | power-saver | quiet | cool)
       help="The power profile already holds the processor back. Close what keeps it busy, and keep the vents clear."
       ;;
-    balanced | performance)
-      help="As a test, switch to the Battery power profile for ten minutes, from the top bar's menu or with: system76-power profile battery. It caps the processor at half speed with no turbo, so it runs cooler and slower. Then run this again, and switch back with: system76-power profile ${profile,,}."
-      ;;
-    *)
-      help="As a test, switch to the Battery power profile for ten minutes, from the top bar's menu or with: system76-power profile battery. It caps the processor at half speed with no turbo, so it runs cooler and slower. Then run this again, and switch back afterwards."
-      ;;
+    *) help="$(slower_profile_help "$(fact "$1" profile_tool)" "${profile,,}")" ;;
   esac
   reason $((40 + ${slowed/-/0})) "${text}" "${help}"
+}
+
+# What could help when the power profile lets the processor run fast. $1
+# is the tool that gave the profile, and $2 the profile, in lowercase.
+# The test it suggests uses that same tool. Without one, it points to the
+# system's power settings.
+slower_profile_help() {
+  local back="afterwards"
+  case "$1" in
+    system76-power)
+      [[ "$2" =~ ^(balanced|performance)$ ]] && back="with: system76-power profile $2"
+      printf '%s' "As a test, switch to the Battery power profile for ten minutes, from the top bar's menu or with: system76-power profile battery. It caps the processor at half speed with no turbo, so it runs cooler and slower. Then run this again, and switch back ${back}."
+      ;;
+    powerprofilesctl)
+      [[ "$2" =~ ^(balanced|performance)$ ]] && back="with: powerprofilesctl set $2"
+      printf '%s' "As a test, switch to the Power Saver mode for ten minutes, from the top bar's menu or with: powerprofilesctl set power-saver. It tells the processor to save power before speed, so it runs cooler and slower. Then run this again, and switch back ${back}."
+      ;;
+    *)
+      printf '%s' "As a test, choose a power-saving mode for ten minutes, in the system's power settings. Then run this again, and switch back afterwards."
+      ;;
+  esac
 }
 
 # The reason when the NVIDIA card was awake and working. It counts when
@@ -439,7 +455,7 @@ reason_history() {
   [[ "${share}" =~ ^[0-9]+$ ]] && [ "${share}" -ge 5 ] || return 0
   reason $((10 + share / 2)) \
     "Since the laptop started ${days} days ago, heat slowed the processor for ${share}% of the time, ${hours} hours in all." \
-    "This counts heavy work too. If it stays high on days of light work, dust in the fans and vents, or old heat paste, may be holding the cooling back; cleaning them, or asking System76 support, would help."
+    "This counts heavy work too. If it stays high on days of light work, dust in the fans and vents, or old heat paste, may be holding the cooling back; cleaning them, or asking the maker's support team, would help."
 }
 
 # The other reasons, each with a fixed score, highest first:

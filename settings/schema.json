@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The settings of local-hardware-diagnostic",
+  "description": "an object of settings, such as {\"usbController\": \"0000:00:14.0\"}",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "usbController": {
+      "description": "a PCI address with its domain, in lowercase, such as 0000:00:14.0",
+      "type": "string",
+      "pattern": "^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\\.[0-7]$"
+    },
+    "microphone": {
+      "description": "an object with the keys name, usbId and sourcePrefix",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "usbId", "sourcePrefix"],
+      "properties": {
+        "name": {
+          "description": "a name of 1 to 40 letters, digits, spaces, dots, dashes, underscores or brackets, such as Yeti X",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,39}$"
+        },
+        "usbId": {
+          "description": "a USB ID in lowercase, as vendor:product, such as 046d:0aaf",
+          "type": "string",
+          "pattern": "^[0-9a-f]{4}:[0-9a-f]{4}$"
+        },
+        "sourcePrefix": {
+          "description": "how the microphone's name starts in the audio services, such as alsa_input.usb-Blue_Microphones_Yeti_X",
+          "type": "string",
+          "pattern": "^alsa_input\\.usb-[A-Za-z0-9_.:-]{1,190}$"
+        }
+      }
+    }
+  }
+}

@@ -6,15 +6,16 @@
  *   is `runAudio`. It runs the script in a sandbox, against a made-up
  *   state of the audio services.
  *
- *   The script looks at Yeti-Boosted twice: before it restarts the audio
- *   services, and after. So a test describes two scenes, one for each
- *   phase, and the kernel's messages. A scene says whether the audio
- *   services answer, and which microphones they list. It also says which
- *   microphone feeds Yeti-Boosted, and whether Yeti-Boosted is muted.
- *   Last, it says what Yeti-Boosted and the Yeti X each give when
- *   listened to. A test names only how its scenes differ from `WORKING`.
- *   In `WORKING`, the Yeti X feeds Yeti-Boosted, and both give a steady
- *   tone.
+ *   The script looks at the microphone twice: before it restarts the
+ *   audio services, and after. That microphone is the Yeti X, or
+ *   Yeti-Boosted with `--yeti-boosted`. So a test describes two scenes,
+ *   one for each phase, and the kernel's messages. A scene says whether
+ *   the audio services answer, and which microphones they list. It also
+ *   says which microphone feeds Yeti-Boosted, and whether the microphone
+ *   checked is muted. Last, it says what Yeti-Boosted and the Yeti X each
+ *   give when listened to. A test names only how its scenes differ from
+ *   `WORKING`. In `WORKING`, the Yeti X feeds Yeti-Boosted, and both give
+ *   a steady tone.
  *
  *   `runAudio` writes each scene as fixtures, which the stand-in commands
  *   answer from. The stand-ins are in `tests/stand-ins/commands.sh`. Then
@@ -23,14 +24,15 @@
  *   fails the test when the script ran `sudo`, which the script must
  *   never do.
  *
- *   The script reads in its two other parts from `lib/`, beside its
+ *   The script reads in its three other parts from `lib/`, beside its
  *   `bin/` folder. To test that, `runAudio` can start it in two more
  *   ways. One is through a link in another folder, by the link's bare
  *   name. The other is as a copy of its one file, with no `lib/` beside
  *   it.
  *
- *   It is a file of its own because two test files use it. They are
- *   `tests/fix-audio.test.js` and `tests/fix-audio-usb-report.test.js`.
+ *   It is a file of its own because four test files use it. They are the
+ *   files `tests/fix-audio*.test.js`. It also holds what they share, such
+ *   as the command that restarts the audio services.
  */
 
 const assert = require("node:assert/strict");
@@ -82,6 +84,7 @@ const REAL_TOOLS = [
   "cat",
   "getopt",
   "mkdir",
+  "node",
   "od",
   "paste",
   "readlink",
@@ -92,6 +95,40 @@ const REAL_TOOLS = [
 
 /** Samples in a sound fixture: a tenth of a second at 48,000 a second. */
 const SAMPLES = 4800;
+
+/** The one command that restarts the audio services. */
+const RESTART = "systemctl --user restart wireplumber pipewire pipewire-pulse";
+
+/** The command that makes Yeti-Boosted the default microphone. */
+const SELECT = "pactl set-default-source yeti_boosted";
+
+/** The option with which the script checks Yeti-Boosted. */
+const BOOSTED = Object.freeze(["--yeti-boosted"]);
+
+/** The log's path below the home folder, at the sandbox's fixed time. */
+const LOG = "logs/audio/2026-03-14-130544-fix-audio.txt";
+
+/** A tone's level, as the script words it. */
+const TONE =
+  "sound: loudest moment -12.0 dB, average -12.0 dB (0 dB is the loudest possible)";
+
+/** The scene in which the webcam's microphone stands in for the Yeti X. */
+const STAND_IN = Object.freeze({
+  yeti: false,
+  feeder: BRIO,
+  boostedSound: "none",
+  yetiSound: "none",
+});
+
+/** The step-4 list for the shared fixture of connected programs. */
+const APPS = [
+  "Close these apps completely and open them again. They were connected to the audio",
+  "services before the restart, so they have lost every microphone until then:",
+  "  - firefox (Firefox)",
+  "  - chat-app (call-engine, Chat App), which had a microphone open",
+  "  - chromium (Chromium input)",
+  "",
+].join("\n");
 
 /**
  * What the audio services show in one phase of a run.
@@ -106,7 +143,9 @@ const SAMPLES = 4800;
  *   The "zeros" are samples of zero, and "none" is no data.
  * @property {"tone"|"zeros"|"none"} yetiSound  The same for the Yeti X's
  *   microphone.
- * @property {boolean} muted  Whether Yeti-Boosted is muted.
+ * @property {boolean} muted  Whether the microphone checked is muted:
+ *   the Yeti X, or Yeti-Boosted with `--yeti-boosted`. The stand-in for
+ *   `pactl` gives this answer for any microphone it is asked about.
  */
 
 /** @type {Scene} The scene in which the Yeti X works. */
@@ -280,8 +319,10 @@ function scriptAs(sandbox, as) {
  *   differs from `WORKING`.
  * @param {string[]} [setup.kernel]  The kernel's messages, each from
  *   `kernel`. None when left out.
- * @param {Object<string, string>} [setup.files]  Other fixtures and
- *   markers to write into the sandbox, by name.
+ * @param {Object<string, string|Buffer>} [setup.files]  Other fixtures
+ *   and markers to write into the sandbox, by name.
+ * @param {object|string} [setup.settings]  A settings file to write into
+ *   the home folder, as `Sandbox.writeSettings` takes it.
  * @param {Object<string, string>} [setup.homeFiles]  Files to put under
  *   the home folder before the run, by path below it.
  * @param {Object<string, string>} [setup.env]  Variables to add to the
@@ -298,6 +339,7 @@ function runAudio(setup = {}) {
   for (const [name, content] of Object.entries(setup.files ?? {})) {
     sandbox.write(name, content);
   }
+  if (setup.settings !== undefined) sandbox.writeSettings(setup.settings);
   for (const [name, content] of Object.entries(setup.homeFiles ?? {})) {
     const file = path.join(sandbox.home, name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -323,12 +365,33 @@ function runAudio(setup = {}) {
   };
 }
 
+/**
+ * The calls a run made to one command.
+ * @param {AudioRun} run  The run.
+ * @param {string} command  The command's name.
+ * @returns {string[]}
+ */
+function callsTo(run, command) {
+  return run.calls.filter(
+    (call) => call === command || call.startsWith(`${command} `),
+  );
+}
+
 module.exports = {
+  APPS,
+  BOOSTED,
   BRIO,
+  LOG,
+  RESTART,
   SCRIPT,
+  SELECT,
+  STAND_IN,
+  TONE,
   YETI,
+  callsTo,
   kernel,
   makeAudioSandbox,
   runAudio,
+  sound,
   usbRecordsWithoutYeti,
 };

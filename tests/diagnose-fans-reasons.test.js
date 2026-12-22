@@ -271,7 +271,7 @@ describe("diagnose-fans.sh, its reasons for the fans", () => {
     assert.doesNotMatch(run.report, /\n\d\. The NVIDIA graphics card/);
   });
 
-  it("falls back on the firmware's power profile when System76's power tool is missing", () => {
+  it("falls back on the firmware's power profile when no power tool is installed", () => {
     const run = runFans({
       standIns: ["date", "id", "journalctl", "nvidia-smi", "sleep"],
     });
@@ -280,8 +280,30 @@ describe("diagnose-fans.sh, its reasons for the fans", () => {
     assert.match(run.report, /\n {2}Power profile: balanced\. Turbo: on\./);
     assert.match(
       reason(run.report, 1),
-      /switch back with: system76-power profile balanced\.$/,
+      /What could help: As a test, choose a power-saving mode for ten minutes, in the system's power settings\. Then run this again, and switch back afterwards\.$/,
     );
+    assert.doesNotMatch(run.report, /system76-power profile|powerprofilesctl/);
+  });
+
+  it("asks Ubuntu's powerprofilesctl when System76's power tool is missing, and suggests its own command", () => {
+    const run = runFans({
+      standIns: [
+        "date",
+        "id",
+        "journalctl",
+        "nvidia-smi",
+        "powerprofilesctl",
+        "sleep",
+      ],
+    });
+    assert.equal(run.status, 0);
+    assert.ok(run.calls.includes("powerprofilesctl get"), run.calls.join());
+    assert.match(run.report, /\n {2}Power profile: balanced\. Turbo: on\./);
+    assert.match(
+      reason(run.report, 1),
+      /What could help: As a test, switch to the Power Saver mode for ten minutes, from the top bar's menu or with: powerprofilesctl set power-saver\. It tells the processor to save power before speed, so it runs cooler and slower\. Then run this again, and switch back with: powerprofilesctl set balanced\.$/,
+    );
+    assert.doesNotMatch(run.report, /system76-power profile/);
   });
 
   it("says so when the system shows no fan speeds, and still gives the reasons", () => {

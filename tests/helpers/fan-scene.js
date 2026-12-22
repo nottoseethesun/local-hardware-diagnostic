@@ -8,7 +8,7 @@
  *   the script against a scene, in a sandbox (`tests/helpers/sandbox.js`).
  *
  *   The script reads the system's own files under `/proc` and `/sys`. A
- *   test cannot have the laptop's own counters and sensors say what it
+ *   test cannot have the computer's own counters and sensors say what it
  *   needs. So `runFans` writes two made-up copies of those files into the
  *   sandbox, from the scene. `fan-before/` is for the start of the watch,
  *   and `fan-after/` for its end. A link, `fan-now`, points at the first.
@@ -27,7 +27,9 @@
  *
  *   `tests/helpers/fan-laptop.js` writes the made-up files from the scene.
  *   The stand-ins for the commands that ask the system answer from the
- *   scene too. These are `system76-power`, `nvidia-smi` and `journalctl`.
+ *   scene too. These are `system76-power`, `powerprofilesctl`,
+ *   `nvidia-smi` and `journalctl`. A test plays `powerprofilesctl` only
+ *   when it names it among its stand-ins.
  *   In every sandbox, the clock reads 2026-03-14 13:05:44, which names the
  *   report.
  *
@@ -346,6 +348,7 @@ function busyScene() {
     acOnline: 1,
     battery: { capacity: 92, status: "Not charging" },
     profileText: "Power Profile: Balanced\nCPU: 0% - 100%, Turbo\n",
+    powerProfilesText: "balanced\n",
     graphicsText: "nvidia\n",
     nvidiaQuery: "NVIDIA Laptop GPU, P0, 31.68, 54, 2670, 3105, 68\n",
     pmon: PMON,
@@ -456,6 +459,7 @@ function runFans(setup = {}) {
     writeLaptop(path.join(sandbox.dir, "fan-after"), scene, 1);
     fs.symlinkSync("fan-before", path.join(sandbox.dir, "fan-now"));
     sandbox.write("system76-power-profile.txt", scene.profileText);
+    sandbox.write("powerprofilesctl-get.txt", scene.powerProfilesText);
     sandbox.write("system76-power-graphics.txt", scene.graphicsText);
     sandbox.write("nvidia-smi-query.txt", scene.nvidiaQuery);
     sandbox.write("nvidia-smi-pmon.txt", scene.pmon);

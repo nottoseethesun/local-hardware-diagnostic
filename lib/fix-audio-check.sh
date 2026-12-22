@@ -2,13 +2,15 @@
 #
 # fix-audio-check.sh
 #
-# The part of bin/fix-audio.sh that checks Yeti-Boosted, the microphone
-# that apps use. It sums up what it finds in one word, the verdict, and
-# in sentences. It looks at four things:
+# The part of bin/fix-audio.sh that checks the microphone that apps use.
+# That is the Yeti X itself, or Yeti-Boosted with --yeti-boosted. It
+# sums up what it finds in one word, the verdict, and in sentences. It
+# looks at these things:
 #   - which microphones the audio services list
-#   - which microphone feeds Yeti-Boosted
-#   - what Yeti-Boosted and the Yeti X each give when listened to
-#   - whether Yeti-Boosted is muted
+#   - what the Yeti X gives when listened to
+#   - whether the microphone checked is muted
+#   - with --yeti-boosted, which microphone feeds Yeti-Boosted, and what
+#     Yeti-Boosted gives when listened to
 #
 # bin/fix-audio.sh reads this file in when it runs. The file only
 # declares functions, so running it by itself does nothing. Its functions
@@ -93,29 +95,44 @@ field() {
   printf '%s\n' "$1" | awk -v name="$2" 'index($0, name "=") == 1 { print substr($0, length(name) + 2); exit }'
 }
 
-# Looks at Yeti-Boosted as it is now. Prints what it finds as a record,
-# one "name=value" line for each of these names:
+# Prints the name of the microphone checked. That is Yeti-Boosted with
+# --yeti-boosted, or else the Yeti X. It takes that name from
+# inspect's record $1. It prints nothing when the Yeti X is not listed.
+checked_source() {
+  if checking_boosted; then
+    printf '%s\n' "${BOOSTED_SOURCE}"
+  else
+    field "$1" yeti
+  fi
+}
+
+# Looks at the microphone checked as it is now. Prints what it finds as
+# a record, one "name=value" line for each of these names:
 #   service     yes when the audio services answer, or else no
-#   boosted     yes when Yeti-Boosted exists, or else no
+#   boosted     with --yeti-boosted: yes when Yeti-Boosted exists
 #   yeti        the name of the Yeti X's own microphone, or nothing
 #   heard       what listen heard on Yeti-Boosted, when it exists
 #   yeti_heard  what listen heard on the Yeti X, when it is listed
-#   feeders     what feeds Yeti-Boosted, separated by commas, or nothing
-#   muted       yes when Yeti-Boosted is muted in the sound settings
+#   feeders     with --yeti-boosted: what feeds Yeti-Boosted, separated
+#               by commas, or nothing
+#   muted       yes when the microphone checked is muted in the sound
+#               settings. Nothing when that microphone is not listed.
 #
 # It listens before it reads the feeders. After a restart, that gives the
 # audio services a few seconds to connect them.
 inspect() {
-  local sources yeti service=no boosted=no
+  local sources yeti service=no boosted=no checked
   if sources="$(sources_now)"; then
     service=yes
   fi
   yeti="$(yeti_among "${sources}")"
-  if boosted_among "${sources}"; then
-    boosted=yes
-  fi
   echo "service=${service}"
-  echo "boosted=${boosted}"
+  if checking_boosted; then
+    if boosted_among "${sources}"; then
+      boosted=yes
+    fi
+    echo "boosted=${boosted}"
+  fi
   echo "yeti=${yeti}"
   if [ "${boosted}" = yes ]; then
     echo "heard=$(listen "${BOOSTED_SOURCE}")"
@@ -123,31 +140,39 @@ inspect() {
   if [ -n "${yeti}" ]; then
     echo "yeti_heard=$(listen "${yeti}")"
   fi
-  echo "feeders=$(feeders | paste -sd, -)"
-  echo "muted=$(bounded "${QUERY_LIMIT_SECONDS}" pactl get-source-mute "${BOOSTED_SOURCE}" 2> /dev/null | awk '{ print $2 }')"
+  checked="${yeti}"
+  if checking_boosted; then
+    echo "feeders=$(feeders | paste -sd, -)"
+    checked="${BOOSTED_SOURCE}"
+  fi
+  if [ -z "${checked}" ]; then
+    echo "muted="
+    return
+  fi
+  echo "muted=$(bounded "${QUERY_LIMIT_SECONDS}" pactl get-source-mute "${checked}" 2> /dev/null | awk '{ print $2 }')"
 }
 
 # Decides what the record $1 from inspect means. It prints that as one
 # word, the verdict. It tries the words below in order, and prints the
-# first that fits:
+# first that fits. The words marked (b) apply only with --yeti-boosted.
 #   no-service  the audio services do not answer
-#   no-boosted  Yeti-Boosted does not exist
+#   no-boosted  (b) Yeti-Boosted does not exist
 #   no-yeti     the Yeti X gives the audio services no microphone
-#   misfed      the Yeti X's microphone exists, but Yeti-Boosted is not
-#               fed by it alone
-#   working     the Yeti X feeds Yeti-Boosted, which picks up sound
-#   muted       the Yeti X feeds Yeti-Boosted, which is muted and gives
-#               no sound
-#   not-passed  the Yeti X gives sound and feeds Yeti-Boosted, which
+#   misfed      (b) the Yeti X's microphone exists, but Yeti-Boosted is
+#               not fed by it alone
+#   working     the microphone checked picks up sound
+#   muted       the microphone checked is muted, and gives no sound
+#   not-passed  (b) the Yeti X gives sound and feeds Yeti-Boosted, which
 #               gives none
-#   silent      the Yeti X feeds Yeti-Boosted, and neither gives sound
+#   silent      the microphone checked gives no sound. With
+#               --yeti-boosted, the Yeti X gives none either.
 judge() {
-  local record="$1" yeti
+  local record="$1" yeti heard=yeti_heard
   if [ "$(field "${record}" service)" != yes ]; then
     echo no-service
     return
   fi
-  if [ "$(field "${record}" boosted)" != yes ]; then
+  if checking_boosted && [ "$(field "${record}" boosted)" != yes ]; then
     echo no-boosted
     return
   fi
@@ -156,11 +181,14 @@ judge() {
     echo no-yeti
     return
   fi
-  if [ "$(field "${record}" feeders)" != "${yeti}" ]; then
-    echo misfed
-    return
+  if checking_boosted; then
+    if [ "$(field "${record}" feeders)" != "${yeti}" ]; then
+      echo misfed
+      return
+    fi
+    heard=heard
   fi
-  case "$(field "${record}" heard)" in
+  case "$(field "${record}" "${heard}")" in
     sound*)
       echo working
       return
@@ -170,21 +198,35 @@ judge() {
     echo muted
     return
   fi
-  case "$(field "${record}" yeti_heard)" in
-    sound*) echo not-passed ;;
-    *) echo silent ;;
-  esac
+  if checking_boosted; then
+    case "$(field "${record}" yeti_heard)" in
+      sound*)
+        echo not-passed
+        return
+        ;;
+    esac
+  fi
+  echo silent
 }
 
 # Says in words what one of inspect's records shows. It takes the record
 # $1 and judge's verdict $2 for it.
 explain() {
   local record="$1" verdict="$2" feeders heard
+  if ! checking_boosted; then
+    case "${verdict}" in
+      working | silent) echo "The ${YETI_NAME} picked up $(level_words "$(field "${record}" yeti_heard)")." ;;
+      no-service) echo "The audio services do not answer." ;;
+      no-yeti) echo "The ${YETI_NAME} gives the audio services no microphone." ;;
+      muted) echo "The ${YETI_NAME} is muted in the sound settings." ;;
+    esac
+    return
+  fi
   feeders="$(field "${record}" feeders)"
   heard="$(level_words "$(field "${record}" heard)")"
   case "${verdict}" in
     working)
-      echo "The Yeti X feeds Yeti-Boosted, which picked up ${heard}."
+      echo "The ${YETI_NAME} feeds Yeti-Boosted, which picked up ${heard}."
       ;;
     no-service)
       echo "The audio services do not answer."
@@ -194,27 +236,27 @@ explain() {
       echo "Its definition is ~/.config/pipewire/pipewire.conf.d/yeti-boosted.conf."
       ;;
     no-yeti)
-      echo "The Yeti X gives the audio services no microphone."
+      echo "The ${YETI_NAME} gives the audio services no microphone."
       if [ -n "${feeders}" ]; then
         echo "Yeti-Boosted is carrying another microphone in its place: ${feeders}"
         echo "From that one it picked up ${heard}."
       fi
       ;;
     misfed)
-      echo "The Yeti X's microphone is there, but it is not what feeds Yeti-Boosted."
-      echo "The Yeti X's microphone: $(field "${record}" yeti)"
+      echo "The ${YETI_NAME}'s microphone is there, but it is not what feeds Yeti-Boosted."
+      echo "The ${YETI_NAME}'s microphone: $(field "${record}" yeti)"
       echo "What feeds Yeti-Boosted: ${feeders:-nothing}"
       ;;
     muted)
-      echo "The Yeti X feeds Yeti-Boosted, but Yeti-Boosted is muted in the sound settings."
+      echo "The ${YETI_NAME} feeds Yeti-Boosted, but Yeti-Boosted is muted in the sound settings."
       ;;
     not-passed)
-      echo "The Yeti X gives sound, but Yeti-Boosted, which it feeds, picked up ${heard}."
-      echo "Listening to the Yeti X itself gave $(level_words "$(field "${record}" yeti_heard)")."
+      echo "The ${YETI_NAME} gives sound, but Yeti-Boosted, which it feeds, picked up ${heard}."
+      echo "Listening to the ${YETI_NAME} itself gave $(level_words "$(field "${record}" yeti_heard)")."
       ;;
     silent)
-      echo "The Yeti X feeds Yeti-Boosted, but Yeti-Boosted picked up ${heard}."
-      echo "Listening to the Yeti X itself gave $(level_words "$(field "${record}" yeti_heard)")."
+      echo "The ${YETI_NAME} feeds Yeti-Boosted, but Yeti-Boosted picked up ${heard}."
+      echo "Listening to the ${YETI_NAME} itself gave $(level_words "$(field "${record}" yeti_heard)")."
       ;;
   esac
 }

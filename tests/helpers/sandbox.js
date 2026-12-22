@@ -6,7 +6,7 @@
  *   shell scripts. The scripts act on the laptop itself. `fix-audio.sh`
  *   restarts the audio services, which cuts off the owner's microphones.
  *   `restore-usb-controller.sh` resets a USB controller, which cuts off
- *   every USB device. The others read the laptop's own state, and write
+ *   every USB device. The others read the computer's own state, and write
  *   into the home folder. A test must do none of this for real.
  *
  *   A sandbox is a folder in the system's temp directory. Its `stub/`
@@ -16,8 +16,11 @@
  *   That file plays the command, and appends each call to one file.
  *   `real/` gets a link to each harmless system tool the script needs,
  *   such as `awk`. Each comes from a fixed list of system folders, never
- *   from the developer's own `PATH`. `home/` is the script's home
- *   folder. So its logs land there, never in the owner's `~/logs/`.
+ *   from the developer's own `PATH`. The one exception is `node`, which
+ *   reads a settings file. Its link is to the Node.js that runs the
+ *   tests. The system folders may hold an older one. `home/` is the
+ *   script's home folder. So its logs land there, never in the owner's
+ *   `~/logs/`. A settings file the owner keeps there is never read.
  *
  *   `run` starts the script with bash, with a `PATH` of `stub/` and
  *   `real/` alone. A command that is neither a stand-in nor a linked tool
@@ -42,6 +45,9 @@ const STAND_IN = path.join(__dirname, "..", "stand-ins", "commands.sh");
 
 /** The shared fixtures a stand-in answers from when a test wrote none. */
 const FIXTURES = path.join(__dirname, "..", "fixtures");
+
+/** The settings file's path below the home folder. */
+const SETTINGS_FILE = ".config/local-hardware-diagnostic/settings.json";
 
 /** Folders searched, in this order, for a real tool. */
 const SYSTEM_FOLDERS = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
@@ -88,6 +94,7 @@ function removeAll() {
 
 /**
  * The path of a real tool, from the first system folder that has it.
+ * For `node`, it is the Node.js that runs the tests instead.
  * @param {string} name  The tool's name, such as `awk`.
  * @returns {string}  The tool's absolute path.
  * @throws {Error} When a sandbox never runs the tool for real, or no
@@ -97,6 +104,7 @@ function realPath(name) {
   if (NEVER_REAL.has(name)) {
     throw new Error(`A sandbox never runs ${name} for real.`);
   }
+  if (name === "node") return process.execPath;
   const found = SYSTEM_FOLDERS.map((folder) => path.join(folder, name)).find(
     (candidate) => fs.existsSync(candidate),
   );
@@ -158,8 +166,12 @@ function filesUnder(folder) {
  *   far, in order. Most are a call: the command's name and its
  *   arguments. The stand-in for sudo also records what it was given to
  *   write.
+ * @property {(settings: object|string) => void} writeSettings  Writes
+ *   the settings file into the home folder, as JSON. A string is
+ *   written as it is.
  * @property {() => string[]} homeFiles  The files the script has left
- *   under its home folder.
+ *   under its home folder. A settings file the test wrote is not among
+ *   them.
  */
 
 /**
@@ -237,10 +249,28 @@ function makeSandbox({ purpose, standIns, realTools }) {
     dir,
     home: box.home,
     write: (name, content) => fs.writeFileSync(path.join(dir, name), content),
+    writeSettings: (settings) => writeSettings(box.home, settings),
     run: (script, args = [], options = {}) => runIn(box, script, args, options),
     calls: () => linesOf(box.callsFile),
-    homeFiles: () => filesUnder(box.home),
+    homeFiles: () =>
+      filesUnder(box.home).filter((file) => file !== SETTINGS_FILE),
   };
 }
 
-module.exports = { makeSandbox };
+/**
+ * Writes the settings file under a home folder.
+ * @param {string} home  The home folder.
+ * @param {object|string} settings  The settings, written as JSON. A
+ *   string is written as it is, as a test of a broken file needs.
+ */
+function writeSettings(home, settings) {
+  const file = path.join(home, SETTINGS_FILE);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const text =
+    typeof settings === "string"
+      ? settings
+      : `${JSON.stringify(settings, null, 2)}\n`;
+  fs.writeFileSync(file, text);
+}
+
+module.exports = { SETTINGS_FILE, makeSandbox };

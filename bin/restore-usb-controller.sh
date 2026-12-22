@@ -8,9 +8,9 @@
 #
 # WHEN TO USE IT
 #
-# The main USB controller serves the USB hub, and everything on it. It
-# also serves the laptop's own camera and Bluetooth radio. This script is
-# for the two ways it fails and stays down:
+# The main USB controller serves the USB hub, and everything on it. On
+# the Oryx Pro, it also serves the built-in camera and Bluetooth radio.
+# This script is for the two ways it fails and stays down:
 #
 # - The system gives up on it. The kernel log says "HC died", and every
 #   device on it disconnects.
@@ -43,17 +43,17 @@
 #    changes nothing.
 # 3. It resets the controller, much as a restart would. It disconnects
 #    the controller from its driver, then connects it again. The two
-#    commands need sudo:
-#      echo 0000:00:14.0 | sudo tee /sys/bus/pci/drivers/xhci_hcd/unbind
-#      echo 0000:00:14.0 | sudo tee /sys/bus/pci/drivers/xhci_hcd/bind
+#    commands need sudo. ADDRESS stands for the controller's address:
+#      echo ADDRESS | sudo tee /sys/bus/pci/drivers/xhci_hcd/unbind
+#      echo ADDRESS | sudo tee /sys/bus/pci/drivers/xhci_hcd/bind
 # 4. It waits for the devices to come back, then lists them. The system
 #    finds them one after another over several seconds. So the script
 #    reads their list once a second. It takes the list as complete when
-#    it has stayed the same for 3 seconds. It waits up to 30 seconds. The
-#    laptop's own camera and Bluetooth radio are on this controller. So
-#    if no device has come back by then, USB is still down. The script
-#    then says so and ends with exit code 1. If the list is still
-#    changing at 30 seconds, it lists what is there.
+#    it has stayed the same for 3 seconds. It waits up to 30 seconds. On
+#    the Oryx Pro, the built-in camera and Bluetooth radio are on this
+#    controller. So if no device has come back by then, USB is likely
+#    still down. The script then says so and ends with exit code 1. If
+#    the list is still changing at 30 seconds, it lists what is there.
 # 5. The controller can fail again within seconds of a reset. So the
 #    script looks once more before it lists the devices. If the kernel
 #    log says the controller failed again, the script says so. It says so
@@ -73,6 +73,17 @@
 #
 # It asks for your password itself, once, at step 3.
 #
+# The script acts on one controller, at one PCI address. On the Oryx Pro
+# it was written for, that is 0000:00:14.0. On another computer, "lspci
+# -D" lists each USB controller with its address. To use another, set
+# usbController in the settings file. That file is
+# ~/.config/local-hardware-diagnostic/settings.json, and the README tells
+# its form. Without it, the line controller= near the top of this file
+# gives the address.
+#
+# The script reads one part from the lib/ folder beside its bin/ folder:
+# lib/settings.sh. So keep the two folders together.
+#
 # Options:
 #   --check  Say whether the controller has failed and can be reset, and
 #            list its devices. It changes nothing.
@@ -89,7 +100,8 @@
 #      - The reset failed.
 #      - No device came back after the reset.
 #      - The controller failed again after the reset.
-#   2  An unknown option, or it was run with sudo.
+#   2  An unknown option, or it was run with sudo. Or the settings file
+#      has a problem.
 #
 # It is for the owner to run. Under this project's working rules, Claude
 # never resets a USB controller.
@@ -100,10 +112,15 @@
 
 set -u
 
+# The PCI address of the main USB controller, which this script resets.
+# The settings file's usbController replaces it, when the file has one.
+# The rest of the script takes the address from here alone.
 controller="0000:00:14.0"
 driver="/sys/bus/pci/drivers/xhci_hcd"
-device="/sys/bus/pci/devices/${controller}"
 evidence="${HOME}/logs/usb-evidence"
+
+# The folder in which the system lists every PCI device, by address.
+pci_devices="/sys/bus/pci/devices"
 
 # The folder in which the system lists every USB device, by port.
 usb_devices="/sys/bus/usb/devices"
@@ -114,15 +131,38 @@ usb_devices="/sys/bus/usb/devices"
 devices_wait_seconds=30
 devices_quiet_seconds=3
 
-# The kernel's lines about the controller's state. They mark its start,
-# the system giving up on it, and the controller stopping itself.
-state_pattern='^xhci_hcd 0000:00:14\.0: (xHCI Host Controller|HC died|WARNING: Host System Error)'
-
 # Prints this file's opening comment, which is its help. It starts at the
 # third line, and stops where the comment ends. It prints each line
 # without its leading "# ".
 usage() {
   awk 'NR > 2 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
+}
+
+# Prints how each kernel line about the controller starts: the driver's
+# name, then the address. The functions that read the kernel log match
+# it as plain text. So the dots in the address need no escaping.
+controller_line() {
+  printf 'xhci_hcd %s: ' "${controller}"
+}
+
+# Prints the controller's own folder among the PCI devices.
+controller_folder() {
+  printf '%s\n' "${pci_devices}/${controller}"
+}
+
+# Reads in lib/settings.sh, from the lib/ folder beside the bin/ folder
+# that holds this file. Then it takes the controller's address from the
+# settings file, when the file gives one. Fails when the part cannot be
+# read: then $? is 3. Fails too when the settings file has a problem,
+# which it prints on standard error.
+apply_settings() {
+  local script lib lines
+  script="$(readlink -f -- "${BASH_SOURCE[0]}")" || return 3
+  lib="${script%/*/*}/lib"
+  # shellcheck source=../lib/settings.sh
+  source "${lib}/settings.sh" || return 3
+  lines="$(settings_lines "${lib}")" || return 1
+  controller="$(setting "${lines}" usbController "${controller}")"
 }
 
 # Prints the kernel's last line about the controller's state in this
@@ -132,7 +172,9 @@ usage() {
 #   HC died               the system gave up on it
 #   Host System Error     the controller stopped itself
 last_word() {
-  journalctl -k -b -o cat --no-pager | grep -E "${state_pattern}" | tail -n 1
+  journalctl -k -b -o cat --no-pager | awk -v start="$(controller_line)" '
+    index($0, start) == 1 && substr($0, length(start) + 1) ~ /^(xHCI Host Controller|HC died|WARNING: Host System Error)/ { last = $0 }
+    END { if (last != "") print last }'
 }
 
 # Succeeds when this boot's kernel log shows a task stuck in a USB device
@@ -141,8 +183,8 @@ last_word() {
 # the kernel logged since the controller last stopped itself. The second
 # pattern holds function names from the kernel's report of such a task.
 reset_is_stuck() {
-  journalctl -k -b -o cat --no-pager | awk '
-    /^xhci_hcd 0000:00:14\.0: WARNING: Host System Error/ { found = 0 }
+  journalctl -k -b -o cat --no-pager | awk -v start="$(controller_line)" '
+    index($0, start "WARNING: Host System Error") == 1 { found = 0 }
     /__usb_queue_reset_device|xhci_discover_or_reset_device|usb_reset_and_verify_device/ { found = 1 }
     END { exit found ? 0 : 1 }'
 }
@@ -153,9 +195,9 @@ reset_is_stuck() {
 # happens. But the kernel's line that says it failed can come some
 # seconds later.
 blocked_since_start() {
-  journalctl -k -b -o cat --no-pager | awk '
-    /^xhci_hcd 0000:00:14\.0: xHCI Host Controller/ { found = 0 }
-    /^DMAR: .*Request device \[0000:00:14\.0\]/ { found = 1 }
+  journalctl -k -b -o cat --no-pager | awk -v start="$(controller_line)" -v request="Request device [${controller}]" '
+    index($0, start "xHCI Host Controller") == 1 { found = 0 }
+    /^DMAR: / && index($0, request) > 0 { found = 1 }
     END { exit found ? 0 : 1 }'
 }
 
@@ -179,7 +221,7 @@ device_name() {
 # So a device that does not answer cannot hold it up.
 device_ports() {
   local bus number dev port
-  for bus in "${device}"/usb*; do
+  for bus in "$(controller_folder)"/usb*; do
     [ -e "${bus}" ] || continue
     number="${bus##*/usb}"
     for dev in "${usb_devices}/${number}"-*; do
@@ -221,9 +263,9 @@ list_devices() {
 #   none      no device came back within devices_wait_seconds
 #   lost      devices came back, and then every one of them was gone
 #
-# The laptop's own camera and Bluetooth radio are among the devices. So a
-# list that empties means the controller has gone again. The wait ends
-# there.
+# On the Oryx Pro, the built-in camera and Bluetooth radio are among the
+# devices. So a list that empties means the controller has likely gone
+# again. The wait ends there.
 wait_for_devices() {
   local waited=0 quiet=0 ports last=""
   while :; do
@@ -269,8 +311,8 @@ save_state() {
     echo "The kernel's last line about the controller: $(last_word)"
     echo
     echo "Main USB controller, PCI header (read without sudo):"
-    timeout 5 lspci -vv -s 00:14.0 2>/dev/null | grep -E '^[0-9a-f]|Status:|Control:'
-    echo "driver: $(basename "$(readlink "${device}/driver")"), power state: $(cat "${device}/power_state" 2>/dev/null)"
+    timeout 5 lspci -vv -s "${controller}" 2>/dev/null | grep -E '^[0-9a-f]|Status:|Control:'
+    echo "driver: $(basename "$(readlink "$(controller_folder)/driver")"), power state: $(cat "$(controller_folder)/power_state" 2>/dev/null)"
     echo
     echo "USB devices still connected to it:"
     list_devices
@@ -364,6 +406,18 @@ main() {
     echo "Run this as yourself, not with sudo. It asks for sudo itself." >&2
     return 2
   fi
+  apply_settings
+  case $? in
+    0) ;;
+    3)
+      echo "restore-usb-controller.sh could not read lib/settings.sh, in the lib/ folder beside its bin/ folder. Nothing changed." >&2
+      return 1
+      ;;
+    *)
+      echo "Fix the settings file, then run this again. Nothing changed." >&2
+      return 2
+      ;;
+  esac
   word="$(last_word)"
   case "${word}" in
     *"HC died"*)

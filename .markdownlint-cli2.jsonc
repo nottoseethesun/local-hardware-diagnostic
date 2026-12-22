@@ -1,0 +1,14 @@
+// markdownlint's rules for this project's Markdown, as in LP Ranger.
+// "npm run lint:md" reads this file from the project's folder.
+{
+  "config": {
+    // Lines may be any length: a paragraph is one line.
+    "MD013": false,
+    // Each file starts with a top-level heading.
+    "MD041": true,
+    // Two headings may share a name, unless they are siblings.
+    "MD024": { "siblings_only": true },
+    // No raw HTML in Markdown.
+    "MD033": true
+  }
+}

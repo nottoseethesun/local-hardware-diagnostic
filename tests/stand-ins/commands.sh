@@ -6,7 +6,7 @@
 # tests/helpers/sandbox.js makes. There this file plays each command that
 # a test keeps from the laptop. Some would change the laptop, such as
 # sudo, and systemctl, which restarts the audio services. The rest read
-# the laptop's own state, which each test sets for itself:
+# the computer's own state, which each test sets for itself:
 #   - its devices, audio services and microphones;
 #   - its system log, clock, name, uptime and package history;
 #   - its power settings and NVIDIA card;
@@ -183,7 +183,9 @@ play_lsusb() {
   echo "Bus 001 Device 032: ID 046d:0aaf Blue Microphones Yeti X"
 }
 
-# The audio services, as pactl shows them.
+# The audio services, as pactl shows them. The scene says whether the
+# microphone checked is muted. So pactl gives that answer for any
+# microphone.
 play_pactl() {
   if [ -e "${SANDBOX}/no-service.$(phase)" ]; then
     echo "Connection failure: Connection refused" >&2
@@ -196,8 +198,8 @@ play_pactl() {
     "list source-outputs") fixture pactl-source-outputs.txt ;;
     "list cards") fixture pactl-cards.txt ;;
     "get-default-source") echo yeti_boosted ;;
-    "get-source-mute yeti_boosted") fixture "mute.$(phase)" ;;
-    "set-default-source yeti_boosted") [ ! -e "${SANDBOX}/fail-set-default" ] ;;
+    "get-source-mute "?*) fixture "mute.$(phase)" ;;
+    "set-default-source "?*) [ ! -e "${SANDBOX}/fail-set-default" ] ;;
     *)
       echo "The stand-in for pactl has no answer for: $*" >&2
       return 64
@@ -240,6 +242,19 @@ play_sleep() {
   pass_seconds "$1"
 }
 
+# The tool of Ubuntu's power profiles. Asked with "get", it prints the
+# profile. Asked anything else, such as to set one, it changes nothing
+# and fails.
+play_powerprofilesctl() {
+  case "$*" in
+    get) fixture powerprofilesctl-get.txt ;;
+    *)
+      echo "The stand-in for powerprofilesctl changes nothing, and was asked: $*" >&2
+      return 64
+      ;;
+  esac
+}
+
 # System76's power tool. Asked with no setting, it prints the power
 # profile or the graphics mode. Asked anything else, such as to set a
 # profile, it changes nothing and fails.
@@ -261,18 +276,20 @@ play_system76_power() {
 
 # sudo, which runs nothing. It records what it was given to write, on the
 # line after the call. A write to .../bind is the USB reset. So it adds
-# the line of the controller's start to the kernel log. Then it starts
-# the made-up time, at second 0. With a marker, a write to .../unbind or
-# .../bind fails.
+# the start of the controller it was given to the kernel log. Then it
+# starts the made-up time, at second 0. With a marker, a write to
+# .../unbind or .../bind fails.
 play_sudo() {
-  printf '%s\n' "sudo was given: $(cat)" >> "${STUB_CALLS}"
+  local given
+  given="$(cat)"
+  printf '%s\n' "sudo was given: ${given}" >> "${STUB_CALLS}"
   case "$*" in
     *unbind) [ ! -e "${SANDBOX}/fail-unbind" ] ;;
     *bind)
       if [ -e "${SANDBOX}/fail-bind" ]; then
         return 1
       fi
-      echo "xhci_hcd 0000:00:14.0: xHCI Host Controller" > "${SANDBOX}/kernel-since-reset"
+      echo "xhci_hcd ${given}: xHCI Host Controller" > "${SANDBOX}/kernel-since-reset"
       usb_moment 0
       ;;
   esac
@@ -336,6 +353,7 @@ main() {
     nvidia-smi) play_nvidia_smi "$@" ;;
     pactl) play_pactl "$@" ;;
     parec) play_parec "$@" ;;
+    powerprofilesctl) play_powerprofilesctl "$@" ;;
     pw-link) fixture "links.$(phase)" ;;
     sleep) play_sleep "$@" ;;
     sudo) play_sudo "$@" ;;

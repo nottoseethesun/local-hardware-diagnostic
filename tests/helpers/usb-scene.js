@@ -17,7 +17,7 @@
  *
  *   After a reset, the system finds the devices one after another over
  *   several seconds. The script waits until their list has stopped
- *   changing. A test cannot have the laptop's own devices come and go.
+ *   changing. A test cannot have the computer's own devices come and go.
  *   So every test that reaches the list gives the script a made-up one
  *   (`usb`). `runRestore` then runs the script through a short script of
  *   its own. That one reads the script in with `source`. It points the
@@ -29,7 +29,7 @@
  *   `sleep` returns at once, so no test waits a real second. Without a
  *   made-up list, `runRestore` runs the script's file itself. That suits
  *   a test whose run never reaches the list. So no test reads the
- *   laptop's own devices.
+ *   computer's own devices.
  *
  *   The controller can fail again within seconds of a reset, while the
  *   script waits. So the stand-ins also let the kernel log grow after the
@@ -55,6 +55,9 @@ const SCRIPT = path.join(
   "restore-usb-controller.sh",
 );
 
+/** The script's line that sets the controller's address. */
+const SETTING = 'controller="0000:00:14.0"';
+
 /** The commands the script runs that a sandbox plays with the stand-in. */
 const STAND_INS = [
   "date",
@@ -75,6 +78,7 @@ const REAL_TOOLS = [
   "grep",
   "ln",
   "mkdir",
+  "node",
   "readlink",
   "tail",
   "timeout",
@@ -242,17 +246,47 @@ function writeDevices(folder, devices) {
 }
 
 /**
+ * Writes a copy of `bin/restore-usb-controller.sh` into a sandbox, with
+ * another address in its one setting. Only that line changes. So a test
+ * can check that the script takes the address from that line alone. The
+ * copy is in a `bin/` folder, beside a link to the project's `lib/`.
+ * @param {import("./sandbox").Sandbox} sandbox  The sandbox.
+ * @param {string} address  The address to set, such as `0000:00:0d.0`.
+ * @returns {string}  The copy's path.
+ */
+function writeCopy(sandbox, address) {
+  const lines = fs.readFileSync(SCRIPT, "utf8").split("\n");
+  const at = lines.indexOf(SETTING);
+  if (at === -1 || lines.lastIndexOf(SETTING) !== at) {
+    throw new Error(`The script must hold the line ${SETTING} once.`);
+  }
+  lines[at] = `controller="${address}"`;
+  const project = path.join(sandbox.dir, "project");
+  fs.mkdirSync(path.join(project, "bin"), { recursive: true });
+  fs.symlinkSync(
+    path.join(SCRIPT, "..", "..", "lib"),
+    path.join(project, "lib"),
+  );
+  const copy = path.join(project, "bin", "restore-usb-controller.sh");
+  fs.writeFileSync(copy, lines.join("\n"));
+  return copy;
+}
+
+/**
  * Writes a made-up controller and list of USB devices into a sandbox. It
  * also writes a script that runs `bin/restore-usb-controller.sh` on them.
  * @param {import("./sandbox").Sandbox} sandbox  The sandbox.
  * @param {Usb} usb  The list, and how it changes after the reset.
+ * @param {string} script  The script to run: the real one, or a copy.
+ * @param {string} address  The controller's address. Its made-up folder
+ *   is named for it, as the system's is.
  * @returns {string}  The path of the script to run in place of
  *   `bin/restore-usb-controller.sh`. It reads that script in, and points
  *   its paths at the made-up folders. Then it calls its `main` with the
  *   arguments it was given.
  */
-function writeUsb(sandbox, usb) {
-  const controller = path.join(sandbox.dir, "controller");
+function writeUsb(sandbox, usb, script, address) {
+  const controller = path.join(sandbox.dir, "pci", address);
   fs.mkdirSync(path.join(controller, "usb1"), { recursive: true });
   fs.mkdirSync(path.join(controller, "usb2"));
   fs.symlinkSync("../drivers/xhci_hcd", path.join(controller, "driver"));
@@ -265,8 +299,8 @@ function writeUsb(sandbox, usb) {
   sandbox.write(
     "run-restore.sh",
     [
-      `source "${SCRIPT}"`,
-      'device="${SANDBOX}/controller"',
+      `source "${script}"`,
+      'pci_devices="${SANDBOX}/pci"',
       'usb_devices="${SANDBOX}/usb-now"',
       'main "$@"',
       "exit $?",
@@ -310,6 +344,10 @@ function writeUsb(sandbox, usb) {
  * @param {Usb} [setup.usb]  A made-up list of USB devices for the script
  *   to read. When left out, the script's file itself is run. That suits a
  *   test whose run never reaches the list.
+ * @param {string} [setup.controller]  Another address for the script's
+ *   one setting. When given, a copy of the script with that setting runs.
+ * @param {object|string} [setup.settings]  A settings file to write into
+ *   the home folder, as `Sandbox.writeSettings` takes it.
  * @returns {RestoreRun}
  */
 function runRestore(setup = {}) {
@@ -318,6 +356,9 @@ function runRestore(setup = {}) {
     standIns: STAND_INS,
     realTools: REAL_TOOLS,
   });
+  if (setup.settings !== undefined) sandbox.writeSettings(setup.settings);
+  const address =
+    setup.controller ?? setup.settings?.usbController ?? "0000:00:14.0";
   const lines = (setup.kernel ?? []).map((line) => `${line}\n`);
   sandbox.write("kernel.log", lines.join(""));
   for (const marker of setup.markers ?? []) sandbox.write(marker, "");
@@ -332,8 +373,14 @@ function runRestore(setup = {}) {
   if (setup.settleSeconds !== undefined) {
     sandbox.write("settle-seconds", `${setup.settleSeconds}\n`);
   }
+  const chosen =
+    setup.controller === undefined
+      ? SCRIPT
+      : writeCopy(sandbox, setup.controller);
   const script =
-    setup.usb === undefined ? SCRIPT : writeUsb(sandbox, setup.usb);
+    setup.usb === undefined
+      ? chosen
+      : writeUsb(sandbox, setup.usb, chosen, address);
   const result = sandbox.run(script, setup.args ?? [], {
     input: setup.input,
     env: setup.env,
@@ -368,6 +415,8 @@ module.exports = {
   HUB,
   LAST_WORD,
   RESET,
+  SCRIPT,
+  SETTING,
   SETTLE,
   SLOWER,
   STARTED,

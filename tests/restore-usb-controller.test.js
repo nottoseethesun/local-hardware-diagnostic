@@ -24,8 +24,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {
   ALL,
+  BLOCKED,
+  BLOCKED_AGAIN,
   DIED,
   RESET,
+  SCRIPT,
+  SETTING,
   STARTED,
   STATE,
   STOPPED,
@@ -266,5 +270,134 @@ describe("restore-usb-controller.sh, resetting the controller", () => {
     );
     assert.deepEqual(run.reset, WRITES);
     assert.deepEqual(run.sleeps, []);
+  });
+});
+
+describe("restore-usb-controller.sh, its one setting: the controller's address", () => {
+  /** Another controller's address, set in a copy of the script. */
+  const OTHER = "0000:00:0d.0";
+
+  /** A kernel line about the controller at that other address. */
+  const about = (text) => `xhci_hcd ${OTHER}: ${text}`;
+
+  it("names the address in one line of its code, its setting, and in no other", () => {
+    const code = fs
+      .readFileSync(SCRIPT, "utf8")
+      .split("\n")
+      .filter((line) => line.trim() !== "" && !line.trim().startsWith("#"));
+    assert.deepEqual(
+      code.filter((line) => line.includes("00:14")),
+      [SETTING],
+    );
+  });
+
+  it("goes by the kernel's lines about the address in its setting, and by no other controller's", () => {
+    const failed = runRestore({
+      controller: OTHER,
+      args: ["--check"],
+      kernel: [about("HC died; cleaning up"), STARTED],
+      usb: { before: ALL },
+    });
+    assert.equal(failed.status, 0);
+    assert.equal(
+      failed.stdout,
+      `The system gave up on the main USB controller. The kernel's last line about it: ${about("HC died; cleaning up")}\n` +
+        `Devices the system still has on it:\n${listed(ALL)}` +
+        "Run it without --check to restore the controller.\n",
+    );
+    const working = runRestore({
+      controller: OTHER,
+      args: ["--check"],
+      kernel: [about("xHCI Host Controller"), DIED],
+      usb: { before: ALL },
+    });
+    assert.equal(working.status, 0);
+    assert.equal(
+      working.stdout,
+      `The main USB controller has not failed, so this leaves it alone. Devices connected to it:\n${listed(ALL)}`,
+    );
+  });
+
+  it("resets, reads and saves the controller at the address in its setting", () => {
+    const run = runRestore({
+      controller: OTHER,
+      kernel: [about("xHCI Host Controller"), about("HC died; cleaning up")],
+      usb: { before: ALL, after: { 0: ALL } },
+    });
+    assert.equal(run.status, 0);
+    assert.equal(run.stderr, "");
+    assert.deepEqual(
+      run.reset,
+      RESET.map((call) => call.replace("0000:00:14.0", OTHER)),
+    );
+    assert.ok(run.calls.includes(`lspci -vv -s ${OTHER}`));
+    assert.match(
+      fs.readFileSync(path.join(run.home, STATE), "utf8"),
+      /\nThe kernel's last line about the controller: xhci_hcd 0000:00:0d\.0: HC died; cleaning up\n/,
+    );
+    assert.match(
+      run.stdout,
+      /\nThe kernel's last line about the controller: xhci_hcd 0000:00:0d\.0: xHCI Host Controller\n/,
+    );
+  });
+
+  it("counts a stuck device reset only since its own controller stopped itself", () => {
+    const run = runRestore({
+      controller: OTHER,
+      kernel: [about("WARNING: Host System Error"), STUCK, STOPPED],
+    });
+    assert.equal(run.status, 1);
+    assert.equal(
+      run.stderr,
+      "A USB device reset is stuck in the kernel. The controller reset would wait on it and never finish, so restart the laptop instead. Nothing changed.\n",
+    );
+    assert.deepEqual(run.reset, []);
+  });
+
+  it("counts a blocked memory access only when it names the address in its setting", () => {
+    const scene = {
+      controller: OTHER,
+      kernel: [about("xHCI Host Controller"), about("HC died; cleaning up")],
+      usb: { before: [], after: { 0: ALL } },
+    };
+    const another = runRestore({ ...scene, kernelAfter: { 2: [BLOCKED] } });
+    assert.equal(another.status, 0);
+    assert.equal(another.stderr, "");
+    const own = runRestore({
+      ...scene,
+      kernelAfter: { 2: [BLOCKED.replace("0000:00:14.0", OTHER)] },
+    });
+    assert.equal(own.status, 1);
+    assert.equal(own.stderr, BLOCKED_AGAIN);
+  });
+
+  it("takes the address from the settings file, in place of its own line", () => {
+    const run = runRestore({
+      settings: { usbController: OTHER },
+      kernel: [about("xHCI Host Controller"), about("HC died; cleaning up")],
+      usb: { before: ALL, after: { 0: ALL } },
+    });
+    assert.equal(run.status, 0);
+    assert.equal(run.stderr, "");
+    assert.deepEqual(
+      run.reset,
+      RESET.map((call) => call.replace("0000:00:14.0", OTHER)),
+    );
+    assert.ok(run.calls.includes(`lspci -vv -s ${OTHER}`));
+  });
+
+  it("refuses a settings file with a problem, and changes nothing", () => {
+    const run = runRestore({
+      args: ["--check"],
+      settings: { usbController: "00:14.0" },
+      kernel: [STARTED, DIED],
+    });
+    assert.equal(run.status, 2);
+    assert.equal(run.stdout, "");
+    assert.match(
+      run.stderr,
+      /settings\.json → usbController must be a PCI address with its domain, in lowercase, such as 0000:00:14\.0; it is "00:14\.0"\nFix the settings file, then run this again\. Nothing changed\.\n$/,
+    );
+    assert.deepEqual(run.calls, ["id -u"]);
   });
 });

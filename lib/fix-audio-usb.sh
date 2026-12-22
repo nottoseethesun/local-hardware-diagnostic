@@ -62,7 +62,7 @@ usb_devices() {
 # messages about it. A disconnect is listed but not counted as an error.
 # Unplugging a device logs one too.
 usb_fault_report() {
-  USB_TABLE="$1" awk -v yeti_id="${YETI_USB_ID}" -v since="${LOG_SINCE_WORDS}" '
+  USB_TABLE="$1" awk -v yeti_id="${YETI_USB_ID}" -v mic="${YETI_NAME}" -v since="${LOG_SINCE_WORDS}" '
     function note(kind, when) {
       count[kind]++
       if (count[kind] == 1) first[kind] = when
@@ -137,11 +137,11 @@ usb_fault_report() {
       total = stopped_count + count["blocked"] + count["transfers"] + count["resets"] + count["unanswered"] + count["ports"]
 
       if (down > 0) print "Likely USB fault: a USB controller has stopped working."
-      else if (listed > 0 && yeti_port == "") print "Likely USB fault: the system does not list the Yeti X as a USB device, so it is unplugged or has dropped off USB."
-      else if (yeti_port != "" && errors[yeti_port] > 0) print "Likely USB fault: the Yeti X is giving USB errors."
+      else if (listed > 0 && yeti_port == "") print "Likely USB fault: the system does not list the " mic " as a USB device, so it is unplugged or has dropped off USB."
+      else if (yeti_port != "" && errors[yeti_port] > 0) print "Likely USB fault: the " mic " is giving USB errors."
       else if (total > 0) print "Likely USB fault: USB errors on a controller or on other devices."
       else print "The kernel logged no USB errors in " since ", so USB may not be the cause."
-      if (listed == 0) print "The device manager gave no answer, so this cannot say whether the system lists the Yeti X as a USB device."
+      if (listed == 0) print "The device manager gave no answer, so this cannot say whether the system lists the " mic " as a USB device."
       if (total == 0 && count["disconnects"] == 0) exit
 
       print "In " since " the kernel logged:"

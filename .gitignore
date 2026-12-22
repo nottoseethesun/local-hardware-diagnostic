@@ -14,3 +14,7 @@ private/
 # Claude Code's own folder. Its local settings can hold paths that name
 # the user.
 .claude/
+
+# The npm packages that the gates use. "npm ci" installs them again from
+# package-lock.json.
+node_modules/

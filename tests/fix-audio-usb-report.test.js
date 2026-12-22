@@ -47,10 +47,9 @@ const STOPPED = [
 
 /**
  * The USB report that a `--log-only` run prints in the scene
- * `NO_MICROPHONE`. It is the run's output after the script's words on
- * Yeti-Boosted. The last of those says what Yeti-Boosted picked up from
- * the webcam's microphone. The closing line is left out. The test fails
- * unless the run exits 0 and prints that last line.
+ * `NO_MICROPHONE`. It is the run's output after the script says the Yeti
+ * X gives no microphone. The closing line is left out. The test fails
+ * unless the run exits 0 and prints that line.
  * @param {string[]} messages  The kernel's messages.
  * @param {object} [setup]  More of `runAudio`'s setup.
  * @returns {string}
@@ -63,7 +62,7 @@ function report(messages, setup = {}) {
     ...setup,
   });
   assert.equal(run.status, 0);
-  const marker = "From that one it picked up no sound data at all.\n";
+  const marker = "The Yeti X gives the audio services no microphone.\n";
   const start = run.stdout.indexOf(marker);
   assert.notEqual(start, -1, run.stdout);
   return run.stdout
@@ -350,7 +349,7 @@ describe("fix-audio.sh, when it cannot read what the report needs", () => {
           "  - USB devices failed setup commands once, at 11:21:53.",
           "  Errors by device, in the order each first gave one:",
           "    Yeti X (port 1-6.2.2): 1",
-          "A Yeti X muted with its own button, its light red, is also silent.",
+          "A Yeti X muted with a button of its own is also silent.",
           "Nothing was restarted or changed.",
           "",
         ].join("\n"),

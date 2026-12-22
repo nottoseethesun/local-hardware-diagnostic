@@ -17,7 +17,7 @@
  *   (`tests/helpers/usb-scene.js`). It gives the script a made-up list of
  *   devices and a made-up kernel log. Both change second by second after
  *   the reset. The stand-in for `sleep` returns at once, so no test waits
- *   a real second. No test reads the laptop's own devices.
+ *   a real second. No test reads the computer's own devices.
  *
  *   The tests of when the script resets the controller are in
  *   `tests/restore-usb-controller.test.js`.
