@@ -1,0 +1,83 @@
+# .github/workflows/ci.yml
+#
+# The checks GitHub runs on this project. They are the checks of
+# `npm run check`: ShellCheck, Prettier's check, markdownlint, then
+# every test. GitHub runs them on each pull request to main, and on
+# each push to main. The Actions tab can also start them by hand.
+#
+# One job runs for each of two versions of Node.js. Version 24 is the
+# oldest that package.json allows, and 26 the newest. The jobs are named
+# "Check (Node 24)" and "Check (Node 26)". A rule that protects main can
+# require both names, as LP Ranger's rule does.
+#
+# ShellCheck comes from its own release, at the version the checks last
+# passed with. Ubuntu's package may be older. An older ShellCheck can
+# judge the scripts differently. So the job checks the download against
+# its SHA-256 sum, then uses it.
+#
+# The tests need no special hardware. They run each script against
+# stand-in commands, as they do on a laptop.
+
+name: CI
+run-name: CI on ${{ github.head_ref || github.ref_name }}
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The ShellCheck release to use. The sum is that of its archive for
+  # 64-bit Linux, as GitHub records it.
+  SHELLCHECK_VERSION: "0.12.0"
+  SHELLCHECK_SHA256: "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754"
+
+jobs:
+  check:
+    name: Check (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    # The job takes a few minutes. The cap ends a hang that no test's own
+    # time limit can end.
+    timeout-minutes: 15
+
+    strategy:
+      # Run both versions even when one fails, so both results show.
+      fail-fast: false
+      matrix:
+        node-version: ["24", "26"]
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Set up Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: "npm"
+
+      - name: Install ShellCheck ${{ env.SHELLCHECK_VERSION }}
+        run: |
+          archive="shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          url="https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/${archive}"
+          curl --fail --silent --show-error --location --output "${RUNNER_TEMP}/${archive}" "${url}"
+          echo "${SHELLCHECK_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
+          tar --extract --xz --file "${RUNNER_TEMP}/${archive}" --directory "${RUNNER_TEMP}"
+          echo "${RUNNER_TEMP}/shellcheck-v${SHELLCHECK_VERSION}" >> "${GITHUB_PATH}"
+
+      - name: Show the tools' versions
+        run: |
+          node --version
+          npm --version
+          shellcheck --version
+
+      - name: Install the npm packages
+        run: npm ci
+
+      - name: Run npm run check (the lint, then every test)
+        run: npm run check

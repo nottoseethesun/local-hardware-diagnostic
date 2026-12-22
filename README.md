@@ -35,6 +35,7 @@ In short: find the laptop's trouble in the table, and follow its script's link.
 ## Table of Contents
 
 - [Overview](#overview)
+- [Disclaimer](#disclaimer)
 - [Prerequisites](#prerequisites)
   - [The Laptop](#the-laptop)
   - [On a Similar Computer](#on-a-similar-computer)
@@ -75,6 +76,27 @@ In short: find the laptop's trouble in the table, and follow its script's link.
   - [The Files of diagnose-fans.sh](#the-files-of-diagnose-fanssh)
   - [Conventions of the Scripts](#conventions-of-the-scripts)
   - [How the Tests Keep Clear of the Laptop](#how-the-tests-keep-clear-of-the-laptop)
+- [License](#license)
+
+---
+
+## Disclaimer
+
+These tools are provided "as is", without warranty of any kind. They have not been formally audited, and may contain bugs.
+
+Using them could harm the computer they run on. Some of them change it while it runs:
+
+- `restore-usb-controller.sh` resets a USB controller. Every device on that controller drops out. If the reset fails, they may stay out until a restart.
+- `fix-audio.sh` restarts the audio services. Sound stops for a moment, and a call or recording can be cut off.
+- `create-yeti-boosted.sh` writes a setting file for the audio services. A wrong file can break the sound until it is removed.
+
+The other two scripts only read the computer's state. Still, they write files into the home folder. The files that `collect-usb-ticket-files.sh` gathers carry the computer's name. Read them before sending them to anyone.
+
+The scripts were written for one laptop, a System76 Oryx Pro. On another computer, they may act in ways nobody has tested. Neither System76 nor the maker of any device named here made or endorsed this project.
+
+Use these tools at your own risk. Save your work before running a script that changes the computer.
+
+In short: read what a script does before running it, and save your work first.
 
 ---
 
@@ -849,6 +871,8 @@ Two tests take 5 seconds each, on purpose. Each waits for a script to stop a sta
 
 Two npm packages check the format. The JavaScript in `tests/` and `lib/` is in Prettier's default format. So is the JSON in `settings/`. A lint tool for Markdown, markdownlint, checks this README and the files in `docs/`. Its rules are in `.markdownlint-cli2.jsonc`, and they match LP Ranger's. LP Ranger is another of the owner's projects. `npm run format` fixes the JavaScript's format; markdownlint's findings are fixed by hand.
 
+GitHub runs the same checks, as set up in `.github/workflows/ci.yml`. It runs them on each pull request to `main`, and on each push to `main`. One job runs on Node.js 24, and one on 26: `Check (Node 24)` and `Check (Node 26)`. Each job takes ShellCheck 0.12.0 from ShellCheck's own release, once its SHA-256 sum matches. GitHub can protect `main` with a rule that requires both jobs. A pull request then merges only once both pass, as in LP Ranger.
+
 Before a push, run `npm run check`. It ends with exit status 0 only when every check passes.
 
 ---
@@ -861,9 +885,13 @@ The folder holds these files, each with what it is for:
 
 ```text
 local-hardware-diagnostic/
+├── .github/
+│   └── workflows/
+│       └── ci.yml                       # The checks GitHub runs on each pull request to main
 ├── .gitignore                           # Leaves private/ and node_modules/ out of git
 ├── .markdownlint-cli2.jsonc             # markdownlint's rules, the same as LP Ranger's
 ├── .shellcheckrc                        # ShellCheck's settings: follow a script into its parts
+├── LICENSE                              # The Apache License, Version 2.0
 ├── README.md
 ├── package.json                         # The npm packages, and the commands of the checks
 ├── package-lock.json                    # The exact version of every npm package
@@ -1020,3 +1048,9 @@ A test checks that none of them appears.
 One thing still comes from the laptop, read-only. `collect-usb-ticket-files.sh` copies the operating system and the kernel's options into `system.txt`. It reads them from the system's own files. No test checks those lines, and the file is removed with the sandbox.
 
 In short, each test sees stand-ins and made-up files, with that one read-only exception.
+
+---
+
+## License
+
+Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) for the full text.
