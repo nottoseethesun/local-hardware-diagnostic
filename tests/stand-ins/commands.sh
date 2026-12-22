@@ -5,7 +5,8 @@
 # Stands in, in tests, for the commands that this project's scripts run
 # and that a test must keep away from the laptop: the ones that restart
 # the audio services, ask for sudo, or read the laptop's own devices,
-# audio services, system log, clock, name and package history.
+# audio services, system log, clock, name, package history, power
+# settings and NVIDIA card.
 #
 # A sandbox (tests/helpers/sandbox.js) puts one launcher per command in
 # its stub/ folder, named for the command, and the launcher runs this
@@ -32,6 +33,16 @@
 #   no-kernel-log        journalctl fails when asked for kernel messages
 #   fail-unbind          sudo fails when asked to write to .../unbind
 #   fail-bind            sudo fails when asked to write to .../bind
+#   no-journal           journalctl fails when asked for the last 10
+#                        minutes of the system log
+#   power-profile-hangs  "system76-power profile" gives no answer for 60
+#                        seconds
+#
+# The tests of bin/diagnose-fans.sh give that script a made-up laptop to
+# watch: ${SANDBOX}/fan-now, a link to fan-before/, which holds the
+# laptop's /proc and /sys files at the start of the watch. The stand-in
+# for sleep, which returns at once, points the link at fan-after/, the
+# same files at the end of the watch, when the test wrote that folder.
 #
 # The tests of bin/restore-usb-controller.sh give that script a made-up
 # list of USB devices: ${SANDBOX}/usb-now, a link to a folder that holds
@@ -125,14 +136,20 @@ play_date() {
 
 # The system log: one start of the computer for "--list-boots", the
 # audio services' messages for "--user", the lid and sleep events for
-# "-u systemd-logind", and the kernel's messages for anything else: the
-# fixture, then what the kernel has logged since a reset of the
-# controller.
+# "-u systemd-logind", every program's messages for "--since=-10min",
+# and the kernel's messages for anything else: the fixture, then what the
+# kernel has logged since a reset of the controller.
 play_journalctl() {
   case "$*" in
     *--list-boots*) echo " 0 0123456789abcdef0123456789abcdef Thu 2026-03-12 03:00:01 UTC—Sat 2026-03-14 13:05:44 UTC" ;;
     *--user*) fixture audio.log ;;
     *"-u systemd-logind"*) fixture logind.log ;;
+    *--since=-10min*)
+      if [ -e "${SANDBOX}/no-journal" ]; then
+        return 1
+      fi
+      fixture journal-recent.log
+      ;;
     *)
       if [ -e "${SANDBOX}/no-kernel-log" ]; then
         return 1
@@ -188,10 +205,46 @@ play_parec() {
   fixture "sound.${device}.$(phase)"
 }
 
-# sleep: returns at once. After the reset, it lets the seconds it was
-# asked to sleep go by for the made-up devices and kernel log.
+# NVIDIA's tool for its cards: the card's state for --query-gpu, and the
+# programs using the card for pmon.
+play_nvidia_smi() {
+  case "${1:-}" in
+    --query-gpu=*) fixture nvidia-smi-query.txt ;;
+    pmon) fixture nvidia-smi-pmon.txt ;;
+    *)
+      echo "The stand-in for nvidia-smi has no answer for: $*" >&2
+      return 64
+      ;;
+  esac
+}
+
+# sleep: returns at once. It moves a made-up laptop to the end of the
+# watch, when the test wrote one. After a USB reset, it lets the seconds
+# it was asked to sleep go by for the made-up devices and kernel log.
 play_sleep() {
+  if [ -d "${SANDBOX}/fan-after" ]; then
+    ln -sfn fan-after "${SANDBOX}/fan-now"
+  fi
   pass_seconds "$1"
+}
+
+# System76's power tool: the power profile and the graphics mode, as it
+# prints them when asked with no setting. Asked anything else, such as to
+# set a profile, it changes nothing and fails, so the test sees the call.
+play_system76_power() {
+  case "$*" in
+    profile)
+      if [ -e "${SANDBOX}/power-profile-hangs" ]; then
+        exec "${REAL_SLEEP}" 60
+      fi
+      fixture system76-power-profile.txt
+      ;;
+    graphics) fixture system76-power-graphics.txt ;;
+    *)
+      echo "The stand-in for system76-power changes nothing, and was asked: $*" >&2
+      return 64
+      ;;
+  esac
 }
 
 # sudo: records what it was given to write, and runs nothing. A write to
@@ -265,11 +318,13 @@ main() {
     journalctl) play_journalctl "$@" ;;
     lspci) echo "00:14.0 USB controller: Intel Corporation Raptor Lake USB 3.2 Gen 2x2 (20 Gb/s) XHCI Host Controller" ;;
     lsusb) play_lsusb "$@" ;;
+    nvidia-smi) play_nvidia_smi "$@" ;;
     pactl) play_pactl "$@" ;;
     parec) play_parec "$@" ;;
     pw-link) fixture "links.$(phase)" ;;
     sleep) play_sleep "$@" ;;
     sudo) play_sudo "$@" ;;
+    system76-power) play_system76_power "$@" ;;
     systemctl) play_systemctl "$@" ;;
     udevadm) play_udevadm "$@" ;;
     uname) play_uname "$@" ;;

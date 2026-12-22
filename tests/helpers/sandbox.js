@@ -44,7 +44,8 @@ const SYSTEM_FOLDERS = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 
 /**
  * Commands a sandbox refuses to link for real: each can change the
- * laptop, or reads its devices, its audio services or its system log.
+ * laptop, or reads its devices, its audio services, its system log, its
+ * power settings or its NVIDIA card.
  */
 const NEVER_REAL = new Set([
   "doas",
@@ -52,6 +53,7 @@ const NEVER_REAL = new Set([
   "loginctl",
   "lspci",
   "lsusb",
+  "nvidia-smi",
   "pacat",
   "pacmd",
   "pactl",
@@ -61,6 +63,7 @@ const NEVER_REAL = new Set([
   "pw-link",
   "su",
   "sudo",
+  "system76-power",
   "systemctl",
   "udevadm",
   "wpctl",
