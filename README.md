@@ -198,17 +198,23 @@ echo 0000:00:14.0 | sudo tee /sys/bus/pci/drivers/xhci_hcd/bind
 
 If the first write fails, the script does not make the second.
 
-After the second write, the system finds the controller's devices one after another over several seconds, and has found none at the moment the write returns. So the script prints `Waiting up to 30 seconds for the USB devices to come back.` and reads the list of devices once a second, from that moment on. It takes the list as complete when it has stayed the same for 3 seconds (`devices_quiet_seconds`), and waits no more than 30 seconds in all (`devices_wait_seconds`). Then it prints the kernel's last line about the controller, and ends in one of three ways:
+After the second write, the system finds the controller's devices one after another over several seconds, and has found none at the moment the write returns. So the script prints `Waiting up to 30 seconds for the USB devices to come back.` and reads the list of devices once a second, from that moment on. It takes the list as complete when it has stayed the same for 3 seconds (`devices_quiet_seconds`), and waits no more than 30 seconds in all (`devices_wait_seconds`). When devices came back, it then waits up to 15 seconds for the device manager to finish with them (`udevadm settle --timeout=15`), so that the system has set them up.
 
-| How the wait ended | What the script prints | Exit status |
+The controller can fail again within seconds of a reset, while the script is still waiting. So after all the waiting the script reads the kernel log and the list of devices once more, and what it prints at the end comes from that reading alone. It prints the kernel's last line about the controller, and ends in one of five ways:
+
+| What the last reading showed | What the script prints | Exit status |
 | --- | --- | --- |
-| The list stayed the same for 3 seconds | `USB devices connected to it now:` and the list | 0 |
-| The list was still changing after 30 seconds | `USB devices connected to it after 30 seconds, with their list still changing:` and the list | 0 |
+| The kernel's last line about the controller is `HC died` or `Host System Error`, or every device that came back is gone again | `The controller failed again after the reset, so USB is down. Run this again to reset it once more, or restart the laptop.` | 1 |
+| Since the controller started, the kernel has logged a memory access by it that the laptop's memory protection blocked: a line that begins `DMAR:` and names the controller | `The controller failed again after the reset: the kernel log shows a memory access by it that was blocked. Its devices have stopped or soon will. Run this with --check in a minute. If it then says the controller can be restored, run this again. If not, restart the laptop.` | 1 |
 | No device came back within 30 seconds | `No USB device came back within 30 seconds, so USB is still down. Restart the laptop.` | 1 |
+| The list had stayed the same for 3 seconds | `USB devices connected to it now:` and the list | 0 |
+| The list was still changing after 30 seconds | `USB devices connected to it after 30 seconds, with their list still changing:` and the list | 0 |
 
-The laptop's own camera and Bluetooth radio are on this controller, so a controller that works always has devices, and a list that is still empty after 30 seconds means USB is still down.
+The laptop's own camera and Bluetooth radio are on this controller, so a controller that works always has devices. A list that is still empty after 30 seconds means USB is still down. A list that empties after devices came back means the controller has gone again, so the script stops waiting at that moment.
 
-Before it prints a list, the script waits up to 15 seconds for the device manager to finish with the devices found (`udevadm settle --timeout=15`), so that the system has set them up. After the list it prints `A device missing from this list may be slower to come back. Run this with --check to list them again.` A device that the system finds more than 3 seconds after the one before it is missing from a list that the script took as complete.
+The controller stops working at a blocked memory access, and the kernel's line that says it failed can come some seconds later. Until that line the system still lists the devices, and the kernel's last line about the controller is still its start. So the script looks for the blocked access itself.
+
+After a list the script prints `A device missing from this list may be slower to come back. Run this with --check to list them again.` A device that the system finds more than 3 seconds after the one before it is missing from a list that the script took as complete.
 
 #### Options and Exit Status of restore-usb-controller.sh
 
@@ -220,7 +226,7 @@ Before it prints a list, the script waits up to 15 seconds for the device manage
 | Exit status | Meaning |
 | --- | --- |
 | 0 | The controller was reset, or it had not failed, or `YES` was not typed. Or `--check` found a controller that can be reset, or `--help` ran |
-| 1 | The kernel log says nothing about the controller, a device reset is stuck in the kernel, the state could not be saved, one of the two writes failed, or no device came back within 30 seconds of the reset |
+| 1 | The kernel log says nothing about the controller, a device reset is stuck in the kernel, the state could not be saved, one of the two writes failed, no device came back within 30 seconds of the reset, or the controller failed again after the reset |
 | 2 | An unknown option, or the script was run with `sudo` |
 
 This script is for the owner to run. Under the owner's [working rules](#the-records-of-the-investigation) for this folder, Claude never resets a USB controller.
@@ -391,12 +397,14 @@ local-hardware-diagnostic/
     ├── fix-audio.test.js                # fix-audio.sh: options, its parts, the repair, the log
     ├── fix-audio-usb-report.test.js     # fix-audio.sh: what it says about USB
     ├── gitignore.test.js                # That git leaves the private files out
-    ├── restore-usb-controller.test.js   # restore-usb-controller.sh
+    ├── restore-usb-controller.test.js   # restore-usb-controller.sh: when it resets, and when not
+    ├── restore-usb-controller-wait.test.js # restore-usb-controller.sh: after the reset
     ├── shell-lint.test.js               # bash -n and ShellCheck on every script
     ├── fixtures/                        # Made-up output of pactl and udevadm
     ├── helpers/
     │   ├── audio-scene.js               # Runs fix-audio.sh against a made-up audio state
-    │   └── sandbox.js                   # The folder a script is run in
+    │   ├── sandbox.js                   # The folder a script is run in
+    │   └── usb-scene.js                 # Runs restore-usb-controller.sh against made-up devices
     └── stand-ins/
         └── commands.sh                  # Plays every command a test keeps from the laptop
 ```
@@ -449,6 +457,6 @@ The tests of `fix-audio.sh` describe the audio services twice, as two scenes: on
 
 `collect-usb-ticket-files.sh` looks for `private/` beside its own `bin/` folder. So its tests run a copy of the script, in a `project/bin/` folder inside the sandbox, with a made-up `project/private/` beside it, and the owner's own `private/` is never read.
 
-`restore-usb-controller.sh` reads the list of USB devices from the system's own files, at paths it keeps in two variables, `device` and `usb_devices`. A test cannot have the laptop's own devices come and go, so each test whose run reaches that list gives the script a made-up one. A small script in the sandbox reads `restore-usb-controller.sh` in with `source`, points the two variables at made-up folders in the sandbox, and calls its `main`, as the script's own last lines do. After the stand-in for `sudo` is asked for the second write of the reset, the stand-in for `sleep`, which returns at once, counts the seconds it is asked to sleep and changes the made-up list at the seconds the test names. So the tests check the wait for the devices without waiting a real second. The other tests of that script run its file itself, and none of them reaches the list.
+`restore-usb-controller.sh` reads the list of USB devices from the system's own files, at paths it keeps in two variables, `device` and `usb_devices`. A test cannot have the laptop's own devices come and go, so each test whose run reaches that list gives the script a made-up one (`tests/helpers/usb-scene.js`). A small script in the sandbox reads `restore-usb-controller.sh` in with `source`, points the two variables at made-up folders in the sandbox, and calls its `main`, as the script's own last lines do. After the stand-in for `sudo` is asked for the second write of the reset, the stand-in for `sleep`, which returns at once, counts the seconds it is asked to sleep and changes the made-up list at the seconds the test names. So the tests check the wait for the devices without waiting a real second. The kernel log grows in the same way: the stand-in for `sudo` adds the line of the controller's start to it at the second write, a test can name more lines for any second after that, and it can have the wait for the device manager take some seconds. So the tests also check a controller that fails again while the script is still waiting. The other tests of that script run its file itself, and none of them reaches the list.
 
 One thing still comes from the laptop, read-only. `collect-usb-ticket-files.sh` reads the model, the operating system and the kernel's options from the system's own files into `system.txt`, which no test checks and which is removed with the sandbox.
