@@ -32,6 +32,25 @@
 #   no-kernel-log        journalctl fails when asked for kernel messages
 #   fail-unbind          sudo fails when asked to write to .../unbind
 #   fail-bind            sudo fails when asked to write to .../bind
+#
+# The tests of bin/restore-usb-controller.sh give that script a made-up
+# list of USB devices: ${SANDBOX}/usb-now, a link to a folder that holds
+# one folder per device. A test that has the list change after the reset
+# writes a folder for each second at which it changes,
+# ${SANDBOX}/usb-after-reset/<seconds>. The stand-in for sudo points the
+# link at the folder for second 0 when it is asked to write to .../bind.
+# From then on the stand-in for sleep, which returns at once, adds up the
+# seconds it is asked to sleep and points the link at the folder for
+# that second, when the test wrote one.
+#
+# The kernel log grows after the reset in the same way. The write to
+# .../bind adds the line of the controller's start to it, as the kernel
+# does. A test that has the kernel log more after the reset writes the
+# lines for each second at which it does, in the file
+# ${SANDBOX}/kernel-after-reset/<seconds>. A test can also have the wait
+# for the device manager, "udevadm settle", take some seconds, by writing
+# their number into ${SANDBOX}/settle-seconds: the seconds then go by one
+# at a time, as they do for sleep.
 
 set -u
 
@@ -53,6 +72,34 @@ phase() {
   else
     echo before
   fi
+}
+
+# Records that $1 seconds have gone by since the reset. Points the
+# made-up list of USB devices at the folder for that second when the test
+# wrote one, and adds to the kernel log the lines for that second when
+# the test wrote some. Both stay as they were when there is none.
+usb_moment() {
+  if [ -d "${SANDBOX}/usb-after-reset/$1" ]; then
+    ln -sfn "usb-after-reset/$1" "${SANDBOX}/usb-now"
+  fi
+  if [ -e "${SANDBOX}/kernel-after-reset/$1" ]; then
+    cat "${SANDBOX}/kernel-after-reset/$1" >> "${SANDBOX}/kernel-since-reset"
+  fi
+  echo "$1" > "${SANDBOX}/usb-seconds"
+}
+
+# Lets $1 seconds go by since the reset, one at a time, so that each
+# second's changes are made in turn. Does nothing before the reset, or
+# when $1 is empty.
+pass_seconds() {
+  local now count="${1:-0}"
+  [ -e "${SANDBOX}/usb-seconds" ] || return 0
+  now="$(cat "${SANDBOX}/usb-seconds")"
+  while [ "${count}" -gt 0 ]; do
+    now=$((now + 1))
+    usb_moment "${now}"
+    count=$((count - 1))
+  done
 }
 
 # The clock: every format the scripts ask for, at one fixed moment. A
@@ -78,7 +125,9 @@ play_date() {
 
 # The system log: one start of the computer for "--list-boots", the
 # audio services' messages for "--user", the lid and sleep events for
-# "-u systemd-logind", and the kernel's messages for anything else.
+# "-u systemd-logind", and the kernel's messages for anything else: the
+# fixture, then what the kernel has logged since a reset of the
+# controller.
 play_journalctl() {
   case "$*" in
     *--list-boots*) echo " 0 0123456789abcdef0123456789abcdef Thu 2026-03-12 03:00:01 UTC—Sat 2026-03-14 13:05:44 UTC" ;;
@@ -89,6 +138,9 @@ play_journalctl() {
         return 1
       fi
       fixture kernel.log
+      if [ -e "${SANDBOX}/kernel-since-reset" ]; then
+        cat "${SANDBOX}/kernel-since-reset"
+      fi
       ;;
   esac
 }
@@ -136,12 +188,27 @@ play_parec() {
   fixture "sound.${device}.$(phase)"
 }
 
-# sudo: records what it was given to write, and runs nothing.
+# sleep: returns at once. After the reset, it lets the seconds it was
+# asked to sleep go by for the made-up devices and kernel log.
+play_sleep() {
+  pass_seconds "$1"
+}
+
+# sudo: records what it was given to write, and runs nothing. A write to
+# .../bind is the reset. So it adds the line of the controller's start to
+# the kernel log, and starts the seconds by which the made-up devices and
+# kernel log change after the reset.
 play_sudo() {
   printf '%s\n' "sudo was given: $(cat)" >> "${STUB_CALLS}"
   case "$*" in
     *unbind) [ ! -e "${SANDBOX}/fail-unbind" ] ;;
-    *bind) [ ! -e "${SANDBOX}/fail-bind" ] ;;
+    *bind)
+      if [ -e "${SANDBOX}/fail-bind" ]; then
+        return 1
+      fi
+      echo "xhci_hcd 0000:00:14.0: xHCI Host Controller" > "${SANDBOX}/kernel-since-reset"
+      usb_moment 0
+      ;;
   esac
 }
 
@@ -162,9 +229,14 @@ play_systemctl() {
   fi
 }
 
-# The device manager: its records for "info", and nothing to wait for on
-# "settle".
+# The device manager: its records for "info". On "settle" it has nothing
+# to wait for, and returns at once, after letting go by the seconds the
+# test gave for it, if any.
 play_udevadm() {
+  if [ "${1:-}" = settle ]; then
+    pass_seconds "$(fixture settle-seconds)"
+    return 0
+  fi
   if [ "${1:-}" != info ]; then
     return 0
   fi
@@ -196,7 +268,7 @@ main() {
     pactl) play_pactl "$@" ;;
     parec) play_parec "$@" ;;
     pw-link) fixture "links.$(phase)" ;;
-    sleep) ;;
+    sleep) play_sleep "$@" ;;
     sudo) play_sudo "$@" ;;
     systemctl) play_systemctl "$@" ;;
     udevadm) play_udevadm "$@" ;;

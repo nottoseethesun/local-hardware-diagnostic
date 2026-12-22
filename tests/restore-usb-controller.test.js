@@ -3,126 +3,36 @@
 /**
  * @file tests/restore-usb-controller.test.js
  * @description When `bin/restore-usb-controller.sh` resets the laptop's
- *   main USB controller, and when it leaves it alone. The script decides
+ *   main USB controller and when it leaves it alone. The script decides
  *   from this boot's kernel log: it resets after the kernel's "HC died"
  *   or "Host System Error" about the controller, asks for a typed YES
- *   first after the second, and changes nothing in every other case. The
- *   reset itself is two writes made with `sudo`, which cut off every USB
- *   device, so no test makes them: each runs the script in a sandbox
- *   (`tests/helpers/sandbox.js`) in which a stand-in records what `sudo`
- *   was asked to write and writes nothing, and the kernel log is a
- *   fixture the test gives. The script still reads the list of USB
- *   devices from the laptop itself, read-only, so no test checks that
- *   list. In every sandbox the clock reads 2026-03-14 13:05, which names
- *   the file the script saves the controller's state in.
+ *   first after the second, and changes nothing in every other case.
+ *
+ *   Each test runs the script through `runRestore`
+ *   (`tests/helpers/usb-scene.js`), in a sandbox in which a stand-in
+ *   records the two writes of the reset and makes neither, and the
+ *   kernel log and the list of USB devices are made up. What the script
+ *   does after the reset, as it waits for the devices, is in
+ *   `tests/restore-usb-controller-wait.test.js`.
  */
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { makeSandbox } = require("./helpers/sandbox");
-
-/** The script under test. */
-const SCRIPT = path.join(__dirname, "..", "bin", "restore-usb-controller.sh");
-
-/** The commands the script runs that a sandbox plays with the stand-in. */
-const STAND_INS = [
-  "date",
-  "id",
-  "journalctl",
-  "lspci",
-  "sudo",
-  "udevadm",
-  "uptime",
-];
-
-/** The system tools the script and the stand-in run for real. */
-const REAL_TOOLS = [
-  "awk",
-  "basename",
-  "cat",
-  "grep",
-  "mkdir",
-  "readlink",
-  "tail",
-  "timeout",
-];
-
-/** The kernel's line when the controller starts. */
-const STARTED = "xhci_hcd 0000:00:14.0: xHCI Host Controller";
-
-/** The kernel's line when the controller stops itself. */
-const STOPPED = "xhci_hcd 0000:00:14.0: WARNING: Host System Error";
-
-/** The kernel's line when the system gives up on the controller. */
-const DIED = "xhci_hcd 0000:00:14.0: HC died; cleaning up";
-
-/** A line of the kernel's report of a task stuck in a USB device reset. */
-const STUCK = " __usb_queue_reset_device+0x2c/0x50";
-
-/** The reset: what sudo is asked to write, then the wait for devices. */
-const RESET = [
-  "sudo tee /sys/bus/pci/drivers/xhci_hcd/unbind",
-  "sudo was given: 0000:00:14.0",
-  "sudo tee /sys/bus/pci/drivers/xhci_hcd/bind",
-  "sudo was given: 0000:00:14.0",
-  "udevadm settle --timeout=15",
-];
-
-/** The saved state's path below the home folder, at the sandbox's time. */
-const STATE =
-  "logs/usb-evidence/2026-03-14-1305-state-before-controller-reset.txt";
-
-/**
- * What one run of `bin/restore-usb-controller.sh` gave.
- * @typedef {object} RestoreRun
- * @property {number|null} status  The exit status.
- * @property {string} stdout  What it printed to standard output.
- * @property {string} stderr  What it printed to standard error.
- * @property {string[]} calls  Every call a stand-in recorded, in order.
- * @property {string[]} reset  Those of the calls that belong to the
- *   reset: to `sudo`, and to `udevadm`.
- * @property {string} home  The folder the script saw as the home folder.
- * @property {string[]} saved  The files it left under that folder.
- */
-
-/**
- * Runs `bin/restore-usb-controller.sh` in a new sandbox.
- * @param {object} [setup]
- * @param {string[]} [setup.args]  The script's arguments.
- * @param {string[]} [setup.kernel]  This boot's kernel log, a line each.
- *   Empty when left out.
- * @param {string} [setup.input]  What is typed at the script's question.
- *   Nothing when left out.
- * @param {string[]} [setup.markers]  Markers to write into the sandbox,
- *   such as `fail-unbind`.
- * @param {Object<string, string>} [setup.env]  Variables to add to the
- *   run's environment.
- * @returns {RestoreRun}
- */
-function runRestore(setup = {}) {
-  const sandbox = makeSandbox({
-    purpose: "restore-usb-controller",
-    standIns: STAND_INS,
-    realTools: REAL_TOOLS,
-  });
-  const lines = (setup.kernel ?? []).map((line) => `${line}\n`);
-  sandbox.write("kernel.log", lines.join(""));
-  for (const marker of setup.markers ?? []) sandbox.write(marker, "");
-  const result = sandbox.run(SCRIPT, setup.args ?? [], {
-    input: setup.input,
-    env: setup.env,
-  });
-  const calls = sandbox.calls();
-  return {
-    ...result,
-    calls,
-    reset: calls.filter((call) => /^(sudo|udevadm)\b/.test(call)),
-    home: sandbox.home,
-    saved: sandbox.homeFiles(),
-  };
-}
+const {
+  ALL,
+  DIED,
+  RESET,
+  STARTED,
+  STATE,
+  STOPPED,
+  STUCK,
+  WRITES,
+  listed,
+  runRestore,
+  seconds,
+} = require("./helpers/usb-scene");
 
 describe("restore-usb-controller.sh, reading its options", () => {
   it("prints its opening comment for --help and for -h, and runs nothing", () => {
@@ -136,6 +46,22 @@ describe("restore-usb-controller.sh, reading its options", () => {
     );
     assert.equal(short.stdout, long.stdout);
     assert.deepEqual(long.calls, []);
+  });
+
+  it("gives in its help the two figures of the wait for the devices: 3 seconds without a change, and 30 seconds in all", () => {
+    const help = runRestore({ args: ["--help"] }).stdout.replace(/\s+/g, " ");
+    assert.match(
+      help,
+      / takes it as complete when it has stayed the same for 3 seconds\. It waits up to 30 seconds\. /,
+    );
+    assert.match(
+      help,
+      / It looks once more before it lists them, because the controller can fail again within seconds of a reset\. /,
+    );
+    assert.match(
+      help,
+      / no device came back after it, or the controller failed again after it\. 2 An unknown option, or it was run with sudo\. /,
+    );
   });
 
   it("refuses an unknown option with exit status 2, on standard error", () => {
@@ -164,19 +90,30 @@ describe("restore-usb-controller.sh, reading its options", () => {
 });
 
 describe("restore-usb-controller.sh, leaving the controller alone", () => {
-  it("leaves a working controller alone", () => {
-    const run = runRestore({ kernel: [STARTED] });
+  it("leaves a working controller alone, and lists its devices by port, ID and name", () => {
+    const run = runRestore({ kernel: [STARTED], usb: { before: ALL } });
     assert.equal(run.status, 0);
-    assert.match(
+    assert.equal(run.stderr, "");
+    assert.equal(
       run.stdout,
-      /^The main USB controller has not failed, so this leaves it alone\. Devices connected to it:\n/,
+      `The main USB controller has not failed, so this leaves it alone. Devices connected to it:\n${listed(ALL)}`,
     );
     assert.deepEqual(run.reset, []);
+    assert.deepEqual(run.sleeps, []);
     assert.deepEqual(run.saved, []);
   });
 
+  it("lists none for a controller with no device, leaving out the controller's own two hubs and a device on another controller", () => {
+    const run = runRestore({ kernel: [STARTED], usb: { before: [] } });
+    assert.equal(run.status, 0);
+    assert.ok(run.stdout.endsWith("Devices connected to it:\n  none\n"));
+  });
+
   it("goes by the kernel's last line: a controller that started again after it died is working", () => {
-    const run = runRestore({ kernel: [STARTED, DIED, STARTED] });
+    const run = runRestore({
+      kernel: [STARTED, DIED, STARTED],
+      usb: { before: ALL },
+    });
     assert.equal(run.status, 0);
     assert.match(run.stdout, /^The main USB controller has not failed/);
     assert.deepEqual(run.reset, []);
@@ -195,20 +132,22 @@ describe("restore-usb-controller.sh, leaving the controller alone", () => {
     assert.deepEqual(run.saved, []);
   });
 
-  it("with --check says a failed controller can be restored, and changes nothing", () => {
+  it("with --check says a failed controller can be restored, lists the devices the system still has, and changes nothing", () => {
     for (const failure of [STOPPED, DIED]) {
       const run = runRestore({
         args: ["--check"],
         kernel: [STARTED, failure],
         input: "YES\n",
+        usb: { before: ALL, after: { 0: [] } },
       });
       assert.equal(run.status, 0);
       assert.ok(
         run.stdout.endsWith(
-          "\nRun it without --check to restore the controller.\n",
+          `\nDevices the system still has on it:\n${listed(ALL)}Run it without --check to restore the controller.\n`,
         ),
       );
       assert.deepEqual(run.reset, []);
+      assert.deepEqual(run.sleeps, []);
       assert.deepEqual(run.saved, []);
     }
   });
@@ -239,8 +178,12 @@ describe("restore-usb-controller.sh, leaving the controller alone", () => {
 });
 
 describe("restore-usb-controller.sh, resetting the controller", () => {
-  it("after a Host System Error and a typed YES, saves the controller's state, then unbinds it, binds it and waits for its devices", () => {
-    const run = runRestore({ kernel: [STARTED, STOPPED], input: "YES\n" });
+  it("after a Host System Error and a typed YES, saves the controller's state with the devices the system still lists, then unbinds the controller and binds it", () => {
+    const run = runRestore({
+      kernel: [STARTED, STOPPED],
+      input: "YES\n",
+      usb: { before: ALL },
+    });
     assert.equal(run.status, 0);
     assert.equal(run.stderr, "");
     assert.match(
@@ -259,13 +202,21 @@ describe("restore-usb-controller.sh, resetting the controller", () => {
       /\nThe kernel's last line about the controller: xhci_hcd 0000:00:14\.0: WARNING: Host System Error\n/,
     );
     assert.ok(
+      state.endsWith(
+        `\ndriver: xhci_hcd, power state: D0\n\nUSB devices still connected to it:\n${listed(ALL)}`,
+      ),
+    );
+    assert.ok(
       run.calls.indexOf("date +%Y-%m-%d-%H%M") < run.calls.indexOf(RESET[0]),
       "the state was not saved before the reset",
     );
   });
 
   it("after HC died, resets without asking", () => {
-    const run = runRestore({ kernel: [STARTED, DIED] });
+    const run = runRestore({
+      kernel: [STARTED, DIED],
+      usb: { before: [], after: { 0: ALL } },
+    });
     assert.equal(run.status, 0);
     assert.match(
       run.stdout,
@@ -279,6 +230,7 @@ describe("restore-usb-controller.sh, resetting the controller", () => {
     const run = runRestore({
       kernel: [STARTED, STUCK, STOPPED],
       input: "YES\n",
+      usb: { before: ALL },
     });
     assert.equal(run.status, 0);
     assert.deepEqual(run.reset, RESET);
@@ -288,25 +240,29 @@ describe("restore-usb-controller.sh, resetting the controller", () => {
     const run = runRestore({
       kernel: [STARTED, DIED],
       markers: ["fail-unbind"],
+      usb: { before: ALL },
     });
     assert.equal(run.status, 1);
     assert.equal(
       run.stderr,
       "Could not disconnect the controller from its driver. Nothing changed.\n",
     );
-    assert.deepEqual(run.reset, RESET.slice(0, 2));
+    assert.deepEqual(run.reset, WRITES.slice(0, 2));
+    assert.deepEqual(run.sleeps, []);
   });
 
   it("exits 1, without waiting for devices, when the bind fails", () => {
     const run = runRestore({
       kernel: [STARTED, DIED],
       markers: ["fail-bind"],
+      usb: { before: ALL },
     });
     assert.equal(run.status, 1);
     assert.equal(
       run.stderr,
       "The controller did not come back. A restart will reset it.\n",
     );
-    assert.deepEqual(run.reset, RESET.slice(0, 4));
+    assert.deepEqual(run.reset, WRITES);
+    assert.deepEqual(run.sleeps, []);
   });
 });
