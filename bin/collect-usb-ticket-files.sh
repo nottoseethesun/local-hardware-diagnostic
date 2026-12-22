@@ -2,9 +2,11 @@
 #
 # collect-usb-ticket-files.sh
 #
-# Collects the logs and hardware details that System76 support needs for
-# the USB failures on this laptop. It writes one folder and one archive in
-# your home folder and changes nothing else. It needs no password.
+# Collects the files that System76 support needs for a ticket about this
+# laptop's USB failures. They hold the logs, the laptop's details and the
+# owner's account of the failures. The script writes them into one folder
+# in your home folder. It packs that folder into one archive beside it.
+# It changes nothing else, and needs no password.
 #
 # Run it on the laptop:
 #   bash ~/code/local-hardware-diagnostic/bin/collect-usb-ticket-files.sh
@@ -12,35 +14,42 @@
 # Then attach the .tar.xz file that it names to the support ticket.
 #
 # It reads two files that belong to the one computer and its owner. Both
-# are in this project's private/ folder, which git ignores, and
+# are in this project's private/ folder, which git ignores. The folder
 # private.example/ holds an example of each:
 #   collect-usb-ticket-files.conf  The setting LOGS_SINCE, the first day
 #                                  of the logs to collect. Without it, the
-#                                  script collects the 30 days before the
-#                                  day it runs.
+#                                  logs start 30 days before the day the
+#                                  script runs. A wrong line or day stops
+#                                  the script before it reads or writes
+#                                  anything.
 #   ticket-account.txt             The owner's account of the failures,
 #                                  which the script copies into README.txt.
-#                                  Without it, README.txt says that none
-#                                  was given.
+#                                  When it is missing or empty, README.txt
+#                                  says that none was given.
+#
+# The script runs without either file, and says so for each it does not
+# find.
 
 set -u
 
 # The days of logs to collect when no setting names the first day.
 DEFAULT_DAYS_OF_LOGS=30
 
-# Prints the folder that holds the one computer's own files: private/,
-# beside the bin/ folder this script is in.
+# Prints the path of the private/ folder, which holds this one computer's
+# own files. It is beside the bin/ folder that this script is in.
 private_folder() {
   local script
   script="$(readlink -f -- "${BASH_SOURCE[0]}")" || return 1
   printf '%s/private\n' "$(dirname -- "$(dirname -- "${script}")")"
 }
 
-# Prints "=" and the value that the settings file $1 gives LOGS_SINCE, or
-# nothing when the file does not exist or does not give that setting.
-# When the file gives it more than once, the last one counts. Fails, with
-# the reason on standard error, when the file has a line that is not a
-# comment, a blank line or that setting.
+# Reads the setting LOGS_SINCE from the settings file $1. Prints "=" and
+# its value. Prints nothing when the file does not exist, or does not
+# give it. The "=" tells an empty value apart from no setting. When the
+# file gives it more than once, the last one counts.
+#
+# The file may hold only comments, blank lines and that setting. Fails on
+# any other line, and names the line on standard error.
 logs_since_setting() {
   [ -e "$1" ] || return 0
   awk '
@@ -74,8 +83,9 @@ fi
 settings="${private}/collect-usb-ticket-files.conf"
 account="${private}/ticket-account.txt"
 
-# The first day of the logs: the setting LOGS_SINCE or, without it, the
-# day DEFAULT_DAYS_OF_LOGS days before today.
+# The first day of the logs is the day LOGS_SINCE names. Without the
+# setting, it is DEFAULT_DAYS_OF_LOGS days before today. The script stops
+# when the file is wrong, or the setting is not a day.
 given="$(logs_since_setting "${settings}")" || exit 1
 if [ -n "${given}" ]; then
   first_day="${given#=}"
@@ -89,7 +99,8 @@ fi
 since="${first_day} 00:00:00"
 since_words="$(date -d "${first_day}" '+%B %-d, %Y')"
 
-# Whether the owner's account of the failures is there to copy.
+# Whether the owner's account of the failures is there to copy. An empty
+# file, or one that cannot be read, counts as none.
 account_given=0
 if [ -s "${account}" ] && [ -r "${account}" ]; then
   account_given=1
@@ -103,7 +114,7 @@ archive="${HOME}/${name}.tar.xz"
 # Kernel lines that mark the moment a USB controller failed.
 failure_pattern='xhci_hcd [^ ]+: .*(Host System Error|HC probably busted|HC died|assume dead|host is dying|Host halt failed|reset failed)'
 
-# Those, plus every USB controller error, device reset, disconnect and sleep.
+# Those, plus each USB controller error, device reset, disconnect and sleep.
 detail_pattern="${failure_pattern}"'|xhci_hcd [^ ]+: .*(ERROR|WARNING|[Ee]rror|failed|timed out|not part of TD)|reset .*USB device number|USB disconnect|PM: suspend (entry|exit)'
 
 if ! mkdir -p "${out}" || ! cd "${out}"; then
@@ -172,8 +183,9 @@ dmi() {
 
 # --- Kernel messages, across every restart -------------------------------
 
-# "journalctl -k" would show only the current start, so this matches kernel
-# messages directly to include the earlier starts as well.
+# Reads the kernel's messages from the first day on, across restarts. But
+# "journalctl -k" would show only the current start. So this picks the
+# kernel's messages by their source instead.
 echo "Reading the kernel log since ${since_words}"
 journalctl _TRANSPORT=kernel --since "${since}" -o short-iso --no-pager \
   > kernel-log.txt 2>&1
@@ -238,8 +250,9 @@ journalctl _TRANSPORT=kernel --since "${since}" -o short-iso --no-pager \
 
 collected="$(date '+%B %-d, %Y at %-I:%M %p %Z')"
 
-# The owner's account of the failures goes between the opening lines and
-# the list of files, word for word.
+# README.txt holds the opening lines, then the owner's account, then the
+# list of files. The account goes in word for word. Without one, a short
+# note says that none was given.
 {
   cat <<EOF
 USB FAILURES ON A SYSTEM76 ORYX PRO (oryp12)

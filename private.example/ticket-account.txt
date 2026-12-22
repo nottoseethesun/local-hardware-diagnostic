@@ -5,8 +5,8 @@ WHAT HAPPENS
 
 WHEN IT HAPPENED
 
-(Give each failure a date and time, then what stopped and what the log
-shows, as in this made-up one.)
+(For each failure, give the date and time, what stopped and what the log
+shows. This made-up one shows how.)
 
 Jan 5, 2:10 PM     Every USB device stopped. The log shows "Host System
                    Error".
@@ -19,5 +19,5 @@ WHAT HAS BEEN TRIED
 
 USUALLY CONNECTED
 
-(Name the monitors and USB devices that are usually connected, and say
-how each connects. usb-devices.txt points here for this list.)
+(Name the monitors and USB devices usually connected, and how each
+connects. The file usb-devices.txt points here for this list.)

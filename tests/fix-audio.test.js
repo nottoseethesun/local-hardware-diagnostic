@@ -2,16 +2,19 @@
 
 /**
  * @file tests/fix-audio.test.js
- * @description How `bin/fix-audio.sh` reads its options, repairs and
- *   keeps its log. The script restarts the owner's audio services, so no
- *   test runs it against the laptop: each runs it in a sandbox
- *   (`tests/helpers/sandbox.js`) against a made-up state of the audio
- *   services (`tests/helpers/audio-scene.js`), and checks its exit
- *   status, what it printed, the commands it would have run and the log
- *   it saved. In every sandbox the clock reads 2026-03-14 13:05:44, so
- *   the log's name is the same in each. The script reads two parts of
- *   itself in from `lib/` when it runs, and these tests cover that too.
- *   What the script says about USB is in
+ * @description The tests of `bin/fix-audio.sh`, which repairs a silent
+ *   Yeti X microphone. They cover how it reads its options and its parts,
+ *   repairs and keeps its log.
+ *
+ *   The script restarts the owner's audio services, so no test runs it
+ *   against the laptop. Each test works in a sandbox, from
+ *   `tests/helpers/sandbox.js`. Its stand-ins play a made-up state of the
+ *   audio services, set by `tests/helpers/audio-scene.js`. Then the test
+ *   checks what the script did: its exit status, output, calls or log.
+ *   In every sandbox the clock reads 2026-03-14 13:05:44. So the log's
+ *   name is always the same.
+ *
+ *   The tests of what the script says about USB are in
  *   `tests/fix-audio-usb-report.test.js`.
  */
 
@@ -67,8 +70,8 @@ const APPS = [
  * @param {string} lines  One or more whole lines, each ending in a
  *   newline.
  * @param {number} from  The index to search from.
- * @returns {number}  The index of the first match that starts a line, or
- *   -1 when there is none.
+ * @returns {number}  The index of the first match that starts a line. It
+ *   is -1 when there is none.
  */
 function linesAt(text, lines, from) {
   let at = text.indexOf(lines, from);

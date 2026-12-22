@@ -2,15 +2,19 @@
 
 /**
  * @file tests/diagnose-fans-reasons.test.js
- * @description What `bin/diagnose-fans.sh` says of the laptop it watched:
- *   the measurements in its report, and the reasons it gives for the fans,
- *   in their order. Each test runs the script in a sandbox against a
- *   made-up laptop (`tests/helpers/fan-scene.js`) whose numbers were
- *   chosen so that every figure in the report can be worked out by hand:
- *   over a watch of 20 seconds, a process that used 2,000 more processor
- *   ticks kept one thread busy, and a control group that used 20,000,000
- *   more microseconds did too. How the script reads its options and what
- *   it asks the system are in `tests/diagnose-fans.test.js`.
+ * @description Tests of what `bin/diagnose-fans.sh` says of the laptop it
+ *   watched. That script says why the laptop's fans are running. These
+ *   tests check the measurements in its report. They also check the
+ *   reasons it gives for the fans, and their order. The script's options,
+ *   and what it asks the system, are tested in
+ *   `tests/diagnose-fans.test.js`.
+ *
+ *   Each test runs the script in a sandbox, against a made-up laptop
+ *   (`tests/helpers/fan-scene.js`). The laptop's numbers make every figure
+ *   in the report easy to work out by hand. The watch lasts 20 seconds. In
+ *   that time, a process that used 2,000 more processor ticks kept one
+ *   thread busy. So did a control group that used 20,000,000 more
+ *   microseconds.
  */
 
 const { describe, it } = require("node:test");
@@ -18,8 +22,8 @@ const assert = require("node:assert/strict");
 const { busyScene, quietScene, runFans } = require("./helpers/fan-scene");
 
 /**
- * The lines of one section of a report, from its heading to the blank
- * line that ends it.
+ * The lines of one section of a report. They run from its heading to the
+ * blank line that ends it.
  * @param {string} report  The report.
  * @param {string} heading  How the section's heading starts.
  * @returns {string[]}

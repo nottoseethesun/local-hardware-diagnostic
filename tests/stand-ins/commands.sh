@@ -2,28 +2,35 @@
 #
 # commands.sh
 #
-# Stands in, in tests, for the commands that this project's scripts run
-# and that a test must keep away from the laptop: the ones that restart
-# the audio services, ask for sudo, or read the laptop's own devices,
-# audio services, system log, clock, name, package history, power
-# settings and NVIDIA card.
+# The tests run this project's scripts in a sandbox that
+# tests/helpers/sandbox.js makes. There this file plays each command that
+# a test keeps from the laptop. Some would change the laptop, such as
+# sudo, and systemctl, which restarts the audio services. The rest read
+# the laptop's own state, which each test sets for itself:
+#   - its devices, audio services and microphones;
+#   - its system log, clock, name, uptime and package history;
+#   - its power settings and NVIDIA card;
+#   - the ID of the user who runs the script.
+# It also plays sleep, which returns at once, so that no test waits for
+# it.
 #
-# A sandbox (tests/helpers/sandbox.js) puts one launcher per command in
-# its stub/ folder, named for the command, and the launcher runs this
-# file with the command's name in ${PLAYS}, which decides the command it
-# plays. Each run first appends the name and the arguments to the file
-# ${STUB_CALLS}, so that a test can say what the script under test would
-# have run.
+# The sandbox puts a launcher named for each command in its stub/
+# folder. The launcher runs this file, with the command's name in
+# ${PLAYS}. Each run first appends that name and the call's arguments to
+# the file ${STUB_CALLS}. So a test can tell what the script under test
+# would have run.
 #
-# What a command answers comes from fixtures, files named for what they
-# hold: the test's own copy in the sandbox folder ${SANDBOX} when it
-# wrote one, or else the shared copy in ${FIXTURES}, tests/fixtures/.
-# The audio commands answer from the fixtures of one of two phases:
-# "before" until the stand-in for systemctl has restarted the audio
-# services, and "after" from then on.
+# Many answers come from fixtures, files named for what they hold. The
+# test's own copy, in the sandbox folder ${SANDBOX}, comes first. Else
+# the shared copy in ${FIXTURES}, tests/fixtures/, answers. The other
+# answers are written in this file, such as the clock's.
 #
-# A test changes how a command behaves by writing a marker, an empty
-# file, into the sandbox folder:
+# The audio commands answer from the fixtures of one of two phases. The
+# phase is "before" until systemctl is asked to restart the audio
+# services. From then on it is "after", even when the restart fails.
+#
+# A test can also make a command fail or hang. It writes a marker, an
+# empty file, into the sandbox folder:
 #   no-service.<phase>   pactl fails, as when the audio services give no
 #                        answer
 #   fail-restart         systemctl fails
@@ -39,34 +46,35 @@
 #                        seconds
 #
 # The tests of bin/diagnose-fans.sh give that script a made-up laptop to
-# watch: ${SANDBOX}/fan-now, a link to fan-before/, which holds the
-# laptop's /proc and /sys files at the start of the watch. The stand-in
-# for sleep, which returns at once, points the link at fan-after/, the
-# same files at the end of the watch, when the test wrote that folder.
+# watch. Its /proc and /sys files for the start of the watch are in
+# fan-before/. Those for its end are in fan-after/. The script reads them
+# through ${SANDBOX}/fan-now, a link to fan-before/. The stand-in for
+# sleep points that link at fan-after/, when the test wrote that folder.
 #
-# The tests of bin/restore-usb-controller.sh give that script a made-up
-# list of USB devices: ${SANDBOX}/usb-now, a link to a folder that holds
-# one folder per device. A test that has the list change after the reset
-# writes a folder for each second at which it changes,
-# ${SANDBOX}/usb-after-reset/<seconds>. The stand-in for sudo points the
-# link at the folder for second 0 when it is asked to write to .../bind.
-# From then on the stand-in for sleep, which returns at once, adds up the
-# seconds it is asked to sleep and points the link at the folder for
-# that second, when the test wrote one.
+# The tests of bin/restore-usb-controller.sh give it made-up USB devices
+# and a kernel log. Both can change after the reset, second by second, as
+# the script waits. The devices are in ${SANDBOX}/usb-now, a link to a
+# folder with one folder per device. The kernel log is the fixture, then
+# what the kernel logged since the reset. For each second at which they
+# change, a test writes that second's devices or lines. The devices go in
+# the folder ${SANDBOX}/usb-after-reset/<seconds>, and the lines in the
+# file ${SANDBOX}/kernel-after-reset/<seconds>.
 #
-# The kernel log grows after the reset in the same way. The write to
-# .../bind adds the line of the controller's start to it, as the kernel
-# does. A test that has the kernel log more after the reset writes the
-# lines for each second at which it does, in the file
-# ${SANDBOX}/kernel-after-reset/<seconds>. A test can also have the wait
-# for the device manager, "udevadm settle", take some seconds, by writing
-# their number into ${SANDBOX}/settle-seconds: the seconds then go by one
-# at a time, as they do for sleep.
+# The stand-in for sudo plays the reset, on a write to .../bind. It adds
+# the line of the controller's start to the kernel log. Then it makes the
+# changes of second 0. From then on, each sleep lets its seconds go by,
+# one at a time. Each second brings its own changes. The wait for the
+# device manager, "udevadm settle", can take seconds too. A test writes
+# their number into ${SANDBOX}/settle-seconds.
+#
+# In short, a test sets the scene with fixtures, markers and folders. It
+# then reads back the script's calls to the stand-ins, from
+# ${STUB_CALLS}.
 
 set -u
 
-# Prints a fixture by name, or nothing when neither the sandbox nor the
-# shared folder has one.
+# Prints the fixture named $1, the sandbox's copy first, else the shared
+# one. Prints nothing when neither folder has it.
 fixture() {
   if [ -e "${SANDBOX}/$1" ]; then
     cat "${SANDBOX}/$1"
@@ -75,8 +83,8 @@ fixture() {
   fi
 }
 
-# Prints the phase the run is in: "before" or "after" the restart of the
-# audio services.
+# The run's phase, for the audio commands. Prints "after" once systemctl
+# was asked to restart the audio services, else "before".
 phase() {
   if [ -e "${SANDBOX}/restarted" ]; then
     echo after
@@ -85,10 +93,11 @@ phase() {
   fi
 }
 
-# Records that $1 seconds have gone by since the reset. Points the
-# made-up list of USB devices at the folder for that second when the test
-# wrote one, and adds to the kernel log the lines for that second when
-# the test wrote some. Both stay as they were when there is none.
+# One second of the made-up time after a USB reset: second $1. It
+# records the second, and makes the changes the test wrote for it. The
+# made-up list of USB devices moves to that second's folder. The kernel
+# log gains that second's lines. Each happens only when the test wrote
+# it.
 usb_moment() {
   if [ -d "${SANDBOX}/usb-after-reset/$1" ]; then
     ln -sfn "usb-after-reset/$1" "${SANDBOX}/usb-now"
@@ -99,9 +108,9 @@ usb_moment() {
   echo "$1" > "${SANDBOX}/usb-seconds"
 }
 
-# Lets $1 seconds go by since the reset, one at a time, so that each
-# second's changes are made in turn. Does nothing before the reset, or
-# when $1 is empty.
+# Lets $1 seconds of the made-up time go by, for sleep or "udevadm
+# settle". They go one at a time, so each second's changes are made in
+# turn. Does nothing before the reset, or when $1 is empty.
 pass_seconds() {
   local now count="${1:-0}"
   [ -e "${SANDBOX}/usb-seconds" ] || return 0
@@ -114,8 +123,8 @@ pass_seconds() {
 }
 
 # The clock: every format the scripts ask for, at one fixed moment. A
-# call with -d converts a date that the script names, which reads no
-# clock, so the real date answers it, in UTC.
+# call with -d converts a date the script names, and reads no clock. So
+# the real date answers it, in UTC.
 play_date() {
   if [ "${1:-}" = -d ]; then
     TZ=UTC exec "${REAL_DATE}" "$@"
@@ -134,11 +143,13 @@ play_date() {
   esac
 }
 
-# The system log: one start of the computer for "--list-boots", the
-# audio services' messages for "--user", the lid and sleep events for
-# "-u systemd-logind", every program's messages for "--since=-10min",
-# and the kernel's messages for anything else: the fixture, then what the
-# kernel has logged since a reset of the controller.
+# The system log. It answers by the first of these that the call holds:
+#   --list-boots        one start of the computer
+#   --user              the audio services' messages
+#   -u systemd-logind   the lid and sleep events
+#   --since=-10min      the last 10 minutes of every program's messages
+#   anything else       the kernel's messages, then those since a USB
+#                       reset
 play_journalctl() {
   case "$*" in
     *--list-boots*) echo " 0 0123456789abcdef0123456789abcdef Thu 2026-03-12 03:00:01 UTC—Sat 2026-03-14 13:05:44 UTC" ;;
@@ -162,8 +173,9 @@ play_journalctl() {
   esac
 }
 
-# The USB device list, which can hang as it does while a hub holds a
-# device's lock.
+# The USB device list, which holds one microphone, the Yeti X. With a
+# marker, "lsusb -t" hangs for 60 seconds. The real one can hang so while
+# a hub holds a device's lock.
 play_lsusb() {
   if [ "${1:-}" = -t ] && [ -e "${SANDBOX}/lsusb-tree-hangs" ]; then
     exec "${REAL_SLEEP}" 60
@@ -194,7 +206,7 @@ play_pactl() {
 }
 
 # A microphone: the sound fixture for the device asked for, as raw
-# samples, or no data when the test wrote none.
+# samples. With no fixture, it gives no data.
 play_parec() {
   local word device=""
   for word in "$@"; do
@@ -205,8 +217,8 @@ play_parec() {
   fixture "sound.${device}.$(phase)"
 }
 
-# NVIDIA's tool for its cards: the card's state for --query-gpu, and the
-# programs using the card for pmon.
+# NVIDIA's tool for its cards. It gives the card's state for
+# --query-gpu, and the programs using it for pmon.
 play_nvidia_smi() {
   case "${1:-}" in
     --query-gpu=*) fixture nvidia-smi-query.txt ;;
@@ -218,9 +230,9 @@ play_nvidia_smi() {
   esac
 }
 
-# sleep: returns at once. It moves a made-up laptop to the end of the
-# watch, when the test wrote one. After a USB reset, it lets the seconds
-# it was asked to sleep go by for the made-up devices and kernel log.
+# sleep, which returns at once. It points fan-now at fan-after/, when the
+# test wrote that folder. After a USB reset, it lets the seconds asked
+# for go by.
 play_sleep() {
   if [ -d "${SANDBOX}/fan-after" ]; then
     ln -sfn fan-after "${SANDBOX}/fan-now"
@@ -228,9 +240,9 @@ play_sleep() {
   pass_seconds "$1"
 }
 
-# System76's power tool: the power profile and the graphics mode, as it
-# prints them when asked with no setting. Asked anything else, such as to
-# set a profile, it changes nothing and fails, so the test sees the call.
+# System76's power tool. Asked with no setting, it prints the power
+# profile or the graphics mode. Asked anything else, such as to set a
+# profile, it changes nothing and fails.
 play_system76_power() {
   case "$*" in
     profile)
@@ -247,10 +259,11 @@ play_system76_power() {
   esac
 }
 
-# sudo: records what it was given to write, and runs nothing. A write to
-# .../bind is the reset. So it adds the line of the controller's start to
-# the kernel log, and starts the seconds by which the made-up devices and
-# kernel log change after the reset.
+# sudo, which runs nothing. It records what it was given to write, on the
+# line after the call. A write to .../bind is the USB reset. So it adds
+# the line of the controller's start to the kernel log. Then it starts
+# the made-up time, at second 0. With a marker, a write to .../unbind or
+# .../bind fails.
 play_sudo() {
   printf '%s\n' "sudo was given: $(cat)" >> "${STUB_CALLS}"
   case "$*" in
@@ -265,9 +278,11 @@ play_sudo() {
   esac
 }
 
-# The restart of the audio services, which moves the run to its "after"
-# phase. Asked whether a sleep unit is enabled, it answers that the unit
-# is masked.
+# systemctl. Asked to restart the audio services, it moves the run to its
+# "after" phase. Asked whether a unit is enabled, it answers "masked",
+# whatever the unit. Other calls do nothing. With the marker fail-restart,
+# every call but is-enabled fails. A failed restart still moves the run to
+# "after".
 play_systemctl() {
   if [ "${1:-}" = is-enabled ]; then
     echo masked
@@ -282,9 +297,9 @@ play_systemctl() {
   fi
 }
 
-# The device manager: its records for "info". On "settle" it has nothing
-# to wait for, and returns at once, after letting go by the seconds the
-# test gave for it, if any.
+# The device manager. For "info", it prints its records, from a fixture.
+# On "settle", it lets go by the seconds the test gave for it, if any.
+# Other calls do nothing.
 play_udevadm() {
   if [ "${1:-}" = settle ]; then
     pass_seconds "$(fixture settle-seconds)"

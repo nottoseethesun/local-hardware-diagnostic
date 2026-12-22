@@ -3,18 +3,21 @@
 /**
  * @file tests/gitignore.test.js
  * @description That git keeps this project's private files off every
- *   remote. `private/` holds what belongs to one computer and its owner:
- *   the settings of the scripts, the owner's account of the failures and
- *   the dated records of the investigation. `.gitignore` lists that
- *   folder, while `private.example/`, which holds an example of each
- *   private file a script reads, is tracked. A wrong line in
- *   `.gitignore` would publish the private files without any script
- *   failing, so these tests ask git itself: they make one empty
- *   repository in the system's temp directory, give it this project's
- *   `.gitignore`, and ask `git check-ignore` about paths. Git runs
- *   without the user's own settings, so that a personal ignore list
- *   cannot change an answer. A machine without git skips these tests and
- *   says so. The repository is removed when the tests end.
+ *   remote. `private/` holds what belongs to one computer and its owner.
+ *   It holds a script's settings, and the owner's account of the
+ *   failures. It also holds the dated records of the investigation.
+ *   `.gitignore` lists that folder. `private.example/` is tracked, and
+ *   holds an example of each private file a script reads.
+ *
+ *   A wrong line in `.gitignore` would publish the private files, and no
+ *   script would fail. So these tests ask git itself. They make one empty
+ *   repository in the system's temp directory. They give it this
+ *   project's `.gitignore`, and ask `git check-ignore` about each path.
+ *   Git runs without the user's or the system's settings. So no ignore
+ *   list outside this project can change an answer.
+ *
+ *   A machine without git skips these tests, and says so. The repository
+ *   is removed when the tests end.
  */
 
 const { describe, it, before, after } = require("node:test");

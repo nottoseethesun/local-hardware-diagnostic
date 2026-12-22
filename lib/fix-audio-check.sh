@@ -2,20 +2,25 @@
 #
 # fix-audio-check.sh
 #
-# The part of bin/fix-audio.sh that checks Yeti-Boosted. It reads the
-# microphones the audio services list, listens to Yeti-Boosted and to the
-# Yeti X, finds which microphone feeds Yeti-Boosted, and puts what it
-# finds into one word and into sentences.
+# The part of bin/fix-audio.sh that checks Yeti-Boosted, the microphone
+# that apps use. It sums up what it finds in one word, the verdict, and
+# in sentences. It looks at four things:
+#   - which microphones the audio services list
+#   - which microphone feeds Yeti-Boosted
+#   - what Yeti-Boosted and the Yeti X each give when listened to
+#   - whether Yeti-Boosted is muted
 #
 # bin/fix-audio.sh reads this file in when it runs. The file only
 # declares functions, so running it by itself does nothing. Its functions
-# use that script's constants and its function "bounded", so they work
-# only when that script has read them in.
+# use that script's constants and its function "bounded". So they work
+# only when that script has read this file in.
 
-# Listens to one microphone for LISTEN_SECONDS and prints what it heard:
-# "nodata" when no sound data arrived, "silent" when every sample was
-# zero, or "sound <loudest> <average>", both levels in decibels below the
-# loudest possible. The samples go straight into the sums; none is kept.
+# Listens to the microphone named $1 for LISTEN_SECONDS. It prints what
+# it heard as one line. The line is "nodata" when no sound data arrived.
+# It is "silent" when every sample was zero. Otherwise it is "sound
+# <loudest> <average>": the loudest sample's level and the average power.
+# Both are in decibels, where 0 is the loudest possible. The samples go
+# straight into the sums, and none is kept.
 listen() {
   bounded "${LISTEN_SECONDS}" parec --device="$1" --raw \
     --format=float32le --rate=48000 --channels=1 --latency-msec=50 \
@@ -49,24 +54,28 @@ level_words() {
   esac
 }
 
-# Prints the audio services' microphones, one a line, as
-# "pactl list short sources" gives them. Fails when they give no answer.
+# Prints the audio services' sources, the microphones among them, one a
+# line. The lines are as "pactl list short sources" gives them. Fails
+# when the audio services give no answer.
 sources_now() {
   bounded "${QUERY_LIMIT_SECONDS}" pactl list short sources 2> /dev/null
 }
 
-# Prints the name of the Yeti X's own microphone from sources_now's list,
-# or nothing when the list has none.
+# Finds the Yeti X's own microphone in sources_now's list $1. Prints its
+# name, which starts with YETI_SOURCE_PREFIX, or nothing when the list
+# has none.
 yeti_among() {
   printf '%s\n' "$1" | awk -F '\t' -v prefix="${YETI_SOURCE_PREFIX}" 'index($2, prefix) == 1 { print $2; exit }'
 }
 
-# Succeeds when sources_now's list has Yeti-Boosted.
+# Succeeds when sources_now's list $1 has Yeti-Boosted.
 boosted_among() {
   printf '%s\n' "$1" | awk -F '\t' -v name="${BOOSTED_SOURCE}" '$2 == name { found = 1 } END { exit found ? 0 : 1 }'
 }
 
-# Prints the name of each microphone that feeds Yeti-Boosted, one a line.
+# Prints the name of each microphone that feeds Yeti-Boosted, one a
+# line. It reads them from the connections that "pw-link -l" lists, and
+# prints each name once.
 feeders() {
   bounded "${QUERY_LIMIT_SECONDS}" pw-link -l 2> /dev/null | awk -v capture="${BOOSTED_CAPTURE}:" '
     /^[^ ]/ { ours = (index($0, capture) == 1) }
@@ -78,22 +87,24 @@ feeders() {
     }'
 }
 
-# Prints one value from a record of "name=value" lines.
+# Prints one value from a record of "name=value" lines. It takes the
+# record $1 and the name $2.
 field() {
   printf '%s\n' "$1" | awk -v name="$2" 'index($0, name "=") == 1 { print substr($0, length(name) + 2); exit }'
 }
 
-# Looks at Yeti-Boosted as it is now and prints what it finds, as a
-# record of "name=value" lines:
-#   service     yes when the audio services answer
-#   boosted     yes when Yeti-Boosted exists
+# Looks at Yeti-Boosted as it is now. Prints what it finds as a record,
+# one "name=value" line for each of these names:
+#   service     yes when the audio services answer, or else no
+#   boosted     yes when Yeti-Boosted exists, or else no
 #   yeti        the name of the Yeti X's own microphone, or nothing
-#   heard       what listen heard on Yeti-Boosted
-#   yeti_heard  what listen heard on the Yeti X itself
+#   heard       what listen heard on Yeti-Boosted, when it exists
+#   yeti_heard  what listen heard on the Yeti X, when it is listed
 #   feeders     what feeds Yeti-Boosted, separated by commas, or nothing
 #   muted       yes when Yeti-Boosted is muted in the sound settings
-# It listens before it reads the feeders, which gives the audio services
-# those seconds to connect them after a restart.
+#
+# It listens before it reads the feeders. After a restart, that gives the
+# audio services a few seconds to connect them.
 inspect() {
   local sources yeti service=no boosted=no
   if sources="$(sources_now)"; then
@@ -116,16 +127,19 @@ inspect() {
   echo "muted=$(bounded "${QUERY_LIMIT_SECONDS}" pactl get-source-mute "${BOOSTED_SOURCE}" 2> /dev/null | awk '{ print $2 }')"
 }
 
-# Decides what one of inspect's records means and prints one word:
-#   working     the Yeti X feeds Yeti-Boosted, which picks up sound
+# Decides what the record $1 from inspect means. It prints that as one
+# word, the verdict. It tries the words below in order, and prints the
+# first that fits:
 #   no-service  the audio services do not answer
 #   no-boosted  Yeti-Boosted does not exist
 #   no-yeti     the Yeti X gives the audio services no microphone
-#   misfed      the Yeti X's microphone exists, but something else, or
-#               nothing, feeds Yeti-Boosted
-#   muted       the Yeti X feeds Yeti-Boosted, which is muted
-#   not-passed  the Yeti X gives sound and feeds Yeti-Boosted, which is
-#               not muted and still gives none
+#   misfed      the Yeti X's microphone exists, but Yeti-Boosted is not
+#               fed by it alone
+#   working     the Yeti X feeds Yeti-Boosted, which picks up sound
+#   muted       the Yeti X feeds Yeti-Boosted, which is muted and gives
+#               no sound
+#   not-passed  the Yeti X gives sound and feeds Yeti-Boosted, which
+#               gives none
 #   silent      the Yeti X feeds Yeti-Boosted, and neither gives sound
 judge() {
   local record="$1" yeti
@@ -162,8 +176,8 @@ judge() {
   esac
 }
 
-# Says in words what one of inspect's records shows. $1 is the record,
-# $2 judge's word for it.
+# Says in words what one of inspect's records shows. It takes the record
+# $1 and judge's verdict $2 for it.
 explain() {
   local record="$1" verdict="$2" feeders heard
   feeders="$(field "${record}" feeders)"

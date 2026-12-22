@@ -3,46 +3,46 @@
 # diagnose-fans.sh
 #
 # Says why the laptop's fans are running, from what it measures over 20
-# seconds. It changes nothing.
+# seconds. It changes no setting.
 #
 # WHEN TO USE IT
 #
-# Run it while the fans are loud and the laptop is doing nothing heavy
-# that you know of. Leave everything as it was when they got loud:
-# closing apps first would hide the cause.
+# Run it when the fans are loud for no reason you know of. Leave
+# everything as it was when they got loud. Closing apps first would hide
+# the cause.
 #
 # WHAT IT DOES
 #
-# 1. For 20 seconds it reads, once a second, the fan speeds, the
-#    temperatures the laptop sets them from, and the processor's
-#    temperature and speed.
-# 2. Over the same 20 seconds it measures how much of the processor each
-#    app and service used, how long heat slowed the processor, and how
-#    much each disk wrote.
-# 3. It reads what decides how much heat the processor and the graphics
-#    card make: the power profile, the graphics mode, the screens
-#    connected, the lid and the charger. When the NVIDIA graphics card is
-#    awake, it asks the card for its power draw and for the programs
-#    using it. When the card is asleep, it does not ask, since asking
-#    would wake it.
-# 4. It counts the lines each program wrote to the system log in the
-#    last 10 minutes. A program that logs the same error over and over is
-#    busy in the background.
+# 1. It watches the laptop for 20 seconds, reading its sensors once a
+#    second. The sensors give the fans' speeds, and the temperatures the
+#    laptop sets them from. They also give the processor's temperature
+#    and speed, and other parts' temperatures.
+# 2. During the watch, it measures how much processor time each app and
+#    service used. It also measures how long heat slowed the processor,
+#    and how much each disk wrote.
+# 3. After the watch, it reads what decides how hot the laptop gets. That
+#    includes the power profile, the graphics mode, the screens, the lid
+#    and the charger. When the NVIDIA card is awake, it asks the card for
+#    its power draw. It also asks which programs use the card. When the
+#    card is asleep, it does not ask, since asking would wake it.
+# 4. It counts each program's lines in the system log over the last 10
+#    minutes. A program that logs the same error over and over is busy
+#    in the background.
 # 5. It prints what it measured, then the likely reasons for the fans,
-#    the largest first, each with what could help. It saves the same
-#    text in ~/logs/fans/, named for the local date and time.
+#    largest first. Each reason comes with what could help. It saves the
+#    same text in ~/logs/fans/, named for the local date and time.
 #
-# It changes no setting, stops no program and needs no password. It
-# names apps and programs, never the commands that started them or the
-# files they use, and it keeps no line of the system log.
+# It changes no setting, stops no program and needs no password. Its
+# report names apps and programs, but not the commands that started
+# them. It names no file they use, and keeps no line of the system log.
 #
 # HOW TO RUN IT
 #
 #   bash ~/code/local-hardware-diagnostic/bin/diagnose-fans.sh
 #
-# The script reads its three other parts, diagnose-fans-*.sh, from the
-# lib/ folder beside the bin/ folder it is in, so the two folders must
-# stay together.
+# The script has three other parts, which it reads in when it runs. They
+# are the files diagnose-fans-*.sh in the lib/ folder beside bin/. So the
+# two folders must stay together.
 #
 # Options:
 #   --seconds N  Watch for N seconds, from 5 to 300, in place of 20.
@@ -50,23 +50,23 @@
 #
 # Exit codes:
 #   0  It printed and saved its report, or --help ran.
-#   1  Its other parts could not be read, the report could not be saved,
-#      or the processor's time could not be measured.
-#   2  An unknown option, a number of seconds outside 5 to 300, an
-#      argument that is not an option, or it was run with sudo.
+#   1  It could not read its parts, save its report, or measure the
+#      processor's time.
+#   2  It was given a wrong option or argument, or it was run with sudo.
 
 set -u
 
-# The seconds to watch for when --seconds is not given, and the fewest
-# and the most that --seconds takes.
+# How long the watch lasts, in seconds, when --seconds is not given. Then
+# the fewest and the most seconds that --seconds takes.
 readonly DEFAULT_SECONDS=20
 readonly MIN_SECONDS=5
 readonly MAX_SECONDS=300
 
-# Time limits, in seconds: on the read of the system log, on each
-# question to the NVIDIA card's tool, which watches the card for
-# GPU_SAMPLES seconds when asked which programs use it, and on any other
-# command that asks the system something.
+# Time limits, in seconds, on the commands that ask the system something.
+# JOURNAL_LIMIT_SECONDS is for the read of the system log.
+# NVIDIA_LIMIT_SECONDS is for each question to the NVIDIA card's tool. It
+# leaves room for the GPU_SAMPLES seconds that the tool watches the card.
+# QUERY_LIMIT_SECONDS is for any other command.
 readonly JOURNAL_LIMIT_SECONDS=20
 readonly NVIDIA_LIMIT_SECONDS=15
 readonly QUERY_LIMIT_SECONDS=5
@@ -75,9 +75,9 @@ readonly QUERY_LIMIT_SECONDS=5
 # use the card.
 readonly GPU_SAMPLES=3
 
-# How far back the count of log lines reaches, as journalctl reads it and
-# as the report words it, and the count of lines in that time from which
-# one program's lines are called a flood.
+# How far back the count of the system log's lines reaches. LOG_SINCE
+# gives it to journalctl, and LOG_SINCE_WORDS to the report. A program
+# that wrote LOG_FLOOD_LINES lines or more in that time floods the log.
 readonly LOG_SINCE="-10min"
 readonly LOG_SINCE_WORDS="the last 10 minutes"
 readonly LOG_FLOOD_LINES=1000
@@ -86,16 +86,16 @@ readonly LOG_FLOOD_LINES=1000
 readonly APP_ROWS=8
 readonly PROGRAMS_PER_APP=3
 
-# Temperatures, in °C, of a part other than the processor: from WARM_C
-# the report lists it, and from HOT_C it counts among the reasons.
+# Temperatures, in °C, for the parts other than the processor. A part
+# that reached WARM_C is listed among the warm parts. One that reached
+# HOT_C counts among the reasons for the fans.
 readonly WARM_C=60
 readonly HOT_C=70
 
 # Disk writes, in MB a second, from which they count among the reasons.
 readonly BUSY_DISK_MB=20
 
-# The PCI vendor ID of NVIDIA, and how the PCI class of a graphics card
-# starts.
+# NVIDIA's PCI vendor ID, and how a graphics card's PCI class starts.
 readonly NVIDIA_VENDOR="0x10de"
 readonly DISPLAY_CLASS="0x03"
 
@@ -108,22 +108,25 @@ readonly REPORT_FOLDER="logs/fans"
 PROC_ROOT="/proc"
 SYS_ROOT="/sys"
 
-# Prints this file's opening comment, which is its help: each line from
-# the third up to the first that is not a comment, without the "# ".
+# Prints the help, which is this file's opening comment, without the
+# "# ". It starts at the file's third line. It stops at the first line
+# that is not a comment.
 usage() {
   awk 'NR > 2 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
 }
 
 # Runs a command under a time limit of $1 seconds. A command that ignores
-# the first signal to stop gets one it cannot ignore 2 seconds later.
+# the signal to stop is killed 2 seconds later.
 bounded() {
   local seconds="$1"
   shift
   timeout --kill-after=2 "${seconds}" "$@"
 }
 
-# Prints a fact of kind "note" when the exit status $1 says that the time
-# limit of $2 seconds stopped the command that follows them.
+# Prints a fact of kind "note" when a time limit stopped a command. The
+# arguments are the command's exit status, its limit in seconds, and the
+# command. A stopped command's status is 124, or 137 when it had to be
+# killed.
 note_if_stopped() {
   local status="$1" seconds="$2"
   shift 2
@@ -133,8 +136,8 @@ note_if_stopped() {
 }
 
 # Prints the first line of the file $1. Fails, printing nothing, when the
-# file is missing or gives no line, as some sensors do when they have no
-# reading.
+# file is missing or gives no line. Some sensors give no line when they
+# have no reading.
 first_line() {
   local line=""
   { IFS= read -r line || [ -n "${line}" ]; } 2> /dev/null < "$1" || return 1
@@ -146,10 +149,11 @@ valid_seconds() {
   [[ "$1" =~ ^[0-9]{1,3}$ ]] && [ "$1" -ge "${MIN_SECONDS}" ] && [ "$1" -le "${MAX_SECONDS}" ]
 }
 
-# Creates this run's report, empty, and prints its path: a file in
-# ~/logs/fans/ named for $1, the local date and time at which the run
-# started. Fails, saying why, when the folder or the file cannot be made,
-# or when a report of that name is already there.
+# Creates this run's report, empty, and prints its path. The report is a
+# file in ~/logs/fans/, named for $1. That is the local date and time at
+# which the run started. Fails, saying why, when the folder or the file
+# cannot be made. It fails too when a report of that name is already
+# there.
 new_report() {
   local stamp="${1/ /-}" folder report
   folder="${HOME}/${REPORT_FOLDER}"
@@ -169,13 +173,14 @@ new_report() {
   printf '%s\n' "${report}"
 }
 
-# Watches the laptop for $1 seconds and prints what it found as facts, a
-# line each: a kind, then its values, separated by tabs. The counts are
-# read at the start and at the end, and the sensors once a second in
-# between. The commands that ask the system and the NVIDIA card run only
-# after the watch, so that their own work is not measured. Fails when the
-# system's count of processor time cannot be read, or shows no time
-# passing during the watch.
+# Watches the laptop for $1 seconds, then prints what it found as facts.
+# The report is worded from these facts. Each fact is a line: a kind,
+# then its values, separated by tabs. It reads counts, such as of
+# processor time, at the watch's start and end. In between, it reads the
+# sensors once a second. The commands that ask the system and the NVIDIA
+# card run only after the watch. So their own work is not measured.
+# Fails when it cannot read /proc/stat or /proc/uptime, the system's
+# counts of time. It fails too when the uptime shows no time passing.
 measure() {
   local seconds="$1" sensors before after readings count=0
   [ -r "${PROC_ROOT}/stat" ] && [ -r "${PROC_ROOT}/uptime" ] || return 1
@@ -219,13 +224,15 @@ run() {
   echo "Saved this report to ${report}"
 }
 
-# Reads in the three parts of this script that are files of their own:
-# lib/diagnose-fans-sample.sh, which measures over the watch,
-# lib/diagnose-fans-read.sh, which reads the settings and asks the
-# system, and lib/diagnose-fans-explain.sh, which words the report. The
-# lib/ folder is the one beside the bin/ folder this file is in, wherever
-# the script is run from and through whatever link. Each part only
-# declares functions. Fails when a part cannot be read.
+# Reads in the script's three other parts. Each only declares functions:
+#   lib/diagnose-fans-sample.sh   measures over the watch
+#   lib/diagnose-fans-read.sh     reads the settings and asks the system
+#   lib/diagnose-fans-explain.sh  words the report
+#
+# The lib/ folder is the one beside the bin/ folder that holds this file.
+# It is found from this file's real path, with any links followed. So
+# the script can be run from any folder, and through a link. Fails when
+# a part cannot be read.
 load_parts() {
   local script lib
   script="$(readlink -f -- "${BASH_SOURCE[0]}")" || return 1
@@ -238,9 +245,10 @@ load_parts() {
   source "${lib}/diagnose-fans-explain.sh" || return 1
 }
 
-# Reads the options, reads in the script's other parts, then runs. This
-# is the only code that runs when the file is run; reading it in with
-# "source" runs nothing.
+# The script's entry point. It checks the options, and refuses to run as
+# root. Then it reads in the other parts, and runs. The file's last lines
+# call it only when the file is run. Reading the file in with "source"
+# does not call it.
 main() {
   local parsed seconds="${DEFAULT_SECONDS}"
   if ! parsed="$(getopt --name diagnose-fans.sh --options h --longoptions help,seconds: -- "$@")"; then

@@ -3,20 +3,23 @@
 /**
  * @file tests/restore-usb-controller-wait.test.js
  * @description What `bin/restore-usb-controller.sh` does after it has
- *   reset the laptop's main USB controller: how it waits for the devices
- *   to come back, and what it says when the controller fails again.
+ *   reset the laptop's main USB controller. These tests cover how it waits
+ *   for the devices to come back. They also cover what it says when the
+ *   controller fails again.
  *
- *   The system finds the devices one after another over several seconds,
- *   so the script reads their list once a second until it has stopped
- *   changing. The controller can also fail again within those seconds,
- *   so the script reads the kernel log and the list once more after all
- *   the waiting, and goes by that reading.
+ *   After a reset, the system finds the devices one after another over
+ *   several seconds. So the script reads their list once a second, until
+ *   it has stopped changing. The controller can also fail again within
+ *   those seconds. So the script reads the kernel log and the list again
+ *   after all the waiting. It goes by that last reading.
  *
  *   Each test runs the script through `runRestore`
- *   (`tests/helpers/usb-scene.js`), which gives it a made-up list of
- *   devices and a made-up kernel log that change second by second, so
- *   no test waits a real second or reads the laptop's own devices. When
- *   the script resets the controller and when it leaves it alone is in
+ *   (`tests/helpers/usb-scene.js`). It gives the script a made-up list of
+ *   devices and a made-up kernel log. Both change second by second after
+ *   the reset. The stand-in for `sleep` returns at once, so no test waits
+ *   a real second. No test reads the laptop's own devices.
+ *
+ *   The tests of when the script resets the controller are in
  *   `tests/restore-usb-controller.test.js`.
  */
 

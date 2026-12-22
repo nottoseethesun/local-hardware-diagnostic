@@ -2,23 +2,34 @@
 #
 # diagnose-fans-sample.sh
 #
-# The part of bin/diagnose-fans.sh that measures over the watch: the
-# sensors, read once a second, and the counts of processor time, of the
-# time heat slowed the processor, and of disk writes, read at the start
-# of the watch and at its end.
+# This file is a part of bin/diagnose-fans.sh, which says why the
+# laptop's fans run. That script watches the laptop for some seconds, 20
+# by default. This part measures what happens during the watch.
+#
+# It reads the sensors, such as the fans' speeds and the temperatures,
+# once a second. It also reads counts at the start of the watch and at
+# its end. They count the processor's time, the time heat slowed the
+# processor, and the disks' writes. Then it works out what changed
+# between the two.
 #
 # bin/diagnose-fans.sh reads this file in when it runs. The file only
 # declares functions, so running it by itself does nothing. Its functions
 # use that script's constants, its paths PROC_ROOT and SYS_ROOT, and its
-# function first_line, so they work only when that script has read them
+# function first_line. So they work only when that script has read them
 # in.
 
-# Prints the sensors to read during the watch, a line each, as four
-# fields separated by tabs: the kind, "temp", "fan" or "pwm" (a fan's
-# setting, from 0 to 255), the part it belongs to, its label, and its
-# file. A part is named for its driver, and a disk for its device, such
-# as "nvme nvme0". A sensor with no label gets "-". Then a line of kind
-# "speed" for the speed of each processor thread.
+# Prints the sensors to read during the watch, a line each. The speed of
+# each processor thread comes last. Each line has four fields, separated
+# by tabs:
+#   kind   "temp", "fan", "pwm" (a fan's setting, from 0 to 255) or
+#          "speed"
+#   part   the part it belongs to, named for its driver, such as
+#          "coretemp". A disk is named for its device too, such as
+#          "nvme nvme0". A speed's part is "processor".
+#   label  the sensor's label. Without one, a temperature gets "-", and a
+#          fan gets "fan" and its number. A fan's setting gets its fan's
+#          label. A speed's label is its thread, such as "cpu0".
+#   file   the file that gives the sensor's value
 find_sensors() {
   local dir part device file base kind label
   for dir in "${SYS_ROOT}"/class/hwmon/hwmon*; do
@@ -54,8 +65,8 @@ find_sensors() {
 }
 
 # Prints one reading of the sensors that $1 lists, as find_sensors prints
-# them: the line of each sensor with its value added as a fifth field. A
-# sensor that gives no value now is left out.
+# them. Each sensor's line comes out with its value added as a fifth
+# field. A sensor that gives no value now is left out.
 read_sensors() {
   local kind part label file value
   while IFS=$'\t' read -r kind part label file; do
@@ -66,11 +77,12 @@ read_sensors() {
   done <<< "$1"
 }
 
-# Prints, for each temperature sensor that $1 lists, the marks the system
-# gives it, in thousandths of a °C: "limit", the sensor's file, its high
-# mark and its critical mark, each "-" when there is none. Then "tcc" and
-# the offset, in °C, below its critical mark at which the processor's own
-# heat control starts slowing it, when the system shows one.
+# Prints the marks the system gives each temperature sensor that $1
+# lists. They are in thousandths of a °C. Each sensor gets a line:
+# "limit", its file, its high mark and its critical mark. A mark is "-"
+# when there is none. Last comes "tcc" and the processor's TCC offset, in
+# °C, when the system shows one. The processor's own heat control slows
+# it from that many degrees below its critical mark.
 sensor_limits() {
   local kind part label file high crit device type offset
   while IFS=$'\t' read -r kind part label file; do
@@ -88,24 +100,30 @@ sensor_limits() {
   done
 }
 
-# Prints, as facts, the lowest, average and highest of each sensor over
-# the readings $1, rounded, with the marks $2 that sensor_limits printed:
-#   fan           label, lowest, average and highest speed in RPM, and
-#                 the average setting as a percent of full speed, or "-"
-#   fan_temp      a temperature on the part that has the fans, in °C:
-#                 label, lowest, average, highest
-#   package_temp  the processor's temperature: lowest, average, highest
-#   throttle_point  the processor's temperature at which its heat
-#                 control slows it, its critical mark and the offset
-#                 between them, in °C, each "-" when unknown
-#   part_temp     any other temperature: part, label, highest, and its
-#                 high and critical marks, in °C, each "-" when unknown
-#                 or above 150°C, which some disks give for a mark they
-#                 do not set. Hottest first, and by part and label when
-#                 two are as hot, since the system's own order of its
-#                 sensors can change when the laptop restarts.
-#   speed         the processor's average and highest speed over all its
-#                 threads, in MHz
+# Prints, as facts, a summary of the sensors' readings over the watch. It
+# takes the readings in $1, and the marks that sensor_limits printed in
+# $2. The facts, with numbers rounded to whole ones:
+#   fan             a fan: its label, then lowest, average and highest
+#                   speed in RPM. Then its average setting, as a percent
+#                   of full speed, or "-".
+#   fan_temp        a temperature on the part that has the fans. Its
+#                   label, then lowest, average and highest, in °C.
+#   package_temp    the processor's temperature, in °C: lowest, average,
+#                   highest
+#   throttle_point  the temperature, in °C, from which heat slows the
+#                   processor. Then its critical mark, and the offset
+#                   between the two. With no offset known, the first is
+#                   the critical mark, and the offset "-". With no
+#                   critical mark known, there is no such fact.
+#   speed           the processor's average and highest speed over all
+#                   its threads, in MHz
+#   part_temp       any other temperature: part, label, highest, and its
+#                   high and critical marks, in °C. A mark is "-" when
+#                   unknown, or 0°C or below, or above 150°C. Some disks
+#                   give a mark above 150°C when they set none. Hottest
+#                   first. Two as hot are sorted by part and label, not
+#                   the system's order. That order can change when the
+#                   laptop restarts.
 summarize_readings() {
   printf '%s\n%s\n' "$2" "$1" | awk '
     BEGIN { FS = "\t" }
@@ -185,24 +203,26 @@ summarize_readings() {
     }'
 }
 
-# Prints the counts that the report compares between the start and the
-# end of the watch, a line each, as fields separated by tabs:
+# Prints the counts to compare between the start of the watch and its
+# end. Each is a line of fields, separated by tabs:
 #   uptime    the seconds since the laptop started
-#   cpu       the processor time of all threads, in ticks, by kind: apps,
-#             apps at lowered priority, the system, idle, waiting for a
-#             disk, hardware events, deferred hardware work, and time
-#             taken by a host
+#   cpu       the processor time of all threads, in ticks, by kind. In
+#             order: apps, apps at lowered priority, the system, idle, and
+#             waiting for a disk. Then hardware events, deferred hardware
+#             work, and time taken by a host.
 #   threads   the number of processor threads
-#   throttle  the most milliseconds, over all threads, for which heat has
-#             slowed the processor since the laptop started
-#   disk      a disk's name, and the sectors read from it and written to
-#             it since the laptop started
-#   group     the microseconds of processor time a control group, the
-#             system's unit for an app or a service, has used, and its
-#             path
-#   proc      a process: its ID, when it started, the processor ticks
-#             it has used, 1 for a thread of the kernel or else 0, and
-#             its program's name
+#   throttle  the milliseconds for which heat has slowed the processor
+#             since the laptop started. It is the most that any thread
+#             shows, and missing when none does.
+#   disk      a disk's name, then the sectors read from it and written to
+#             it. Both are counted since the laptop started. Only whole
+#             disks count, not partitions or loop devices.
+#   group     a control group's processor time, in microseconds, and its
+#             path. A control group is the system's unit for an app or a
+#             service.
+#   proc      a process: its ID, when it started, and the processor ticks
+#             it has used. Then 1 for a thread of the kernel or else 0,
+#             and its program's name.
 counters() {
   local uptime
   uptime="$(first_line "${PROC_ROOT}/uptime")"
@@ -242,8 +262,8 @@ counters() {
     }'
 }
 
-# Prints the control group of each process, a line each: "member", the
-# process's ID and the group's path.
+# Prints the control group of each process, a line each. A line holds
+# "member", the process's ID and the group's path.
 members() {
   grep -s -H '^0::' "${PROC_ROOT}"/[0-9]*/cgroup | awk '
     {
@@ -255,34 +275,38 @@ members() {
     }'
 }
 
-# Prints, as facts, what changed between the counts $1, read at the start
-# of the watch, and the counts $2, read at its end with the control group
-# of each process:
+# Prints, as facts, what changed over the watch. It compares the counts
+# in $1, read at the start, with those in $2. These were read at the end,
+# with each process's control group. The facts are:
 #   window           the seconds between the two
 #   threads          the number of processor threads
-#   busy             the threads kept busy on average, the percent of all
-#                    threads' time that was busy, and the threads busy
-#                    in hundredths, as a whole number
-#   busy_kinds       the percent of all threads' time spent on apps, on
-#                    the system's own work, on hardware events, and
-#                    waiting for a disk, which is not busy
+#   busy             the threads kept busy on average. Then the percent of
+#                    all threads' time that was busy. Then the threads
+#                    busy in hundredths, as a whole number.
+#   busy_kinds       the percent of all threads' time spent on each kind
+#                    of work. The kinds are apps, the system's own work
+#                    and hardware events. Last, the percent spent waiting
+#                    for a disk, which is not busy.
 #   throttle_window  the percent of the watch for which heat slowed the
 #                    processor, or "-"
-#   throttle_total   the percent of the time since the laptop started for
-#                    which it did, those hours, and the days since the
-#                    laptop started, or "-" for each
+#   throttle_total   the percent of the time since the laptop started
+#                    that heat slowed the processor. Then those hours,
+#                    and the days since the laptop started. Each is "-"
+#                    when unknown.
 #   disk             a disk's name, and the MB a second written and read
-#   disks_written    the MB a second written to all disks, as it is and
-#                    as a whole number
-#   app              an app or a service: the threads it kept busy on
-#                    average, those in hundredths as a whole number, its
-#                    name, and its busiest programs with their threads,
-#                    or "-". The apps come busiest first, at most
-#                    APP_ROWS of them, and the programs at most
-#                    PROGRAMS_PER_APP to each. An app's threads come from
-#                    the count of its control group, and a program's from
-#                    its own count, read a moment apart, so a program is
-#                    given no more threads than its app.
+#   disks_written    the MB a second written to all disks, then that as a
+#                    whole number
+#   app              an app or a service, with the threads it kept busy
+#                    on average. Then those in hundredths, as a whole
+#                    number, and its name. Last, its busiest programs
+#                    with their threads, or "-". The apps come busiest
+#                    first, at most APP_ROWS of them. Each names at most
+#                    PROGRAMS_PER_APP programs. An app's threads come
+#                    from its control groups' counts, and a program's
+#                    from its own. The kernel's threads count as one app,
+#                    from their own counts. The group and program counts
+#                    are read a moment apart. So a program gets no more
+#                    threads than its app.
 compare_counters() {
   local hz
   hz="$(getconf CLK_TCK 2> /dev/null)" || hz=100

@@ -2,19 +2,21 @@
 #
 # diagnose-fans-explain.sh
 #
-# The part of bin/diagnose-fans.sh that words the report: what the
-# script measured, then the likely reasons for the fans, the largest
-# first, each with what could help. Both are made from the facts the
-# other parts print: a line each, a kind and then its values, separated
-# by tabs.
+# This file is a part of bin/diagnose-fans.sh, which says why the
+# laptop's fans run. This part words the report. The report first gives
+# what the script measured. Then it gives the likely reasons for the
+# fans, largest first. Each reason comes with what could help.
+#
+# The report is made from the facts that the other parts print. A fact
+# is a line: a kind, then its values, separated by tabs.
 #
 # bin/diagnose-fans.sh reads this file in when it runs. The file only
 # declares functions, so running it by itself does nothing. Its functions
-# use that script's constants, so they work only when that script has
+# use that script's constants. So they work only when that script has
 # read them in.
 
-# Prints the values of the first fact of kind $2 among the facts $1,
-# separated by tabs. Fails when there is none.
+# Prints the values of the first fact of kind $2 among the facts $1. They
+# stay separated by tabs. Fails when there is none.
 fact() {
   local kind values
   while IFS=$'\t' read -r kind values; do
@@ -26,8 +28,8 @@ fact() {
   return 1
 }
 
-# Prints the values of each fact of kind $2 among the facts $1, a line
-# each.
+# Prints the values of each fact of kind $2 among the facts $1. Each
+# fact's values take a line.
 facts_of() {
   local kind values
   while IFS=$'\t' read -r kind values; do
@@ -37,8 +39,8 @@ facts_of() {
   done <<< "$1"
 }
 
-# Prints the whole number $1 with a comma between each group of three
-# digits, such as 48,714. Prints anything else as it is.
+# Prints the whole number $1 with commas between groups of three digits.
+# So 48714 becomes 48,714. Prints anything else as it is.
 grouped() {
   local number="$1" text=""
   case "${number}" in
@@ -54,8 +56,8 @@ grouped() {
   printf '%s%s' "${number}" "${text}"
 }
 
-# Prints the number $1 and the word $2, with an "s" on the word unless
-# the number is 1.
+# Prints the number $1 and the word $2. The word gets an "s" unless the
+# number is 1.
 counted() {
   if [ "$1" = 1 ]; then
     printf '%s %s' "$1" "$2"
@@ -64,8 +66,8 @@ counted() {
   fi
 }
 
-# Prints the text $3, wrapped at 78 columns: its first line after the
-# prefix $1, and each other line after the prefix $2.
+# Prints the text $3, wrapped at 78 columns. Its first line starts with
+# the prefix $1, and each other line with $2.
 say() {
   printf '%s\n' "$3" | awk -v first="$1" -v rest="$2" '
     {
@@ -85,9 +87,10 @@ say() {
     }'
 }
 
-# Prints a plain name for a part, from the name its driver gives it.
-# The name of a wireless device's battery holds the device's serial
-# number, so it is left out.
+# Prints a plain name for a part, from the name its driver gives it. The
+# name of a wireless device's battery holds the device's serial number.
+# So such a part is called only "wireless device". A name it does not
+# know comes out as it is.
 plain_part() {
   case "$1" in
     spd5118 | jc42 | ee1004) echo "memory module" ;;
@@ -104,8 +107,8 @@ plain_part() {
   esac
 }
 
-# Prints the plain name of the part $1, followed by its sensor's label $2
-# in brackets when it has one.
+# Prints the plain name of the part $1. When its sensor has a label, $2,
+# it follows in brackets.
 part_words() {
   local name
   name="$(plain_part "$1")"
@@ -116,8 +119,8 @@ part_words() {
   fi
 }
 
-# Prints a plain name for the graphics that a screen hangs on, from the
-# name of its driver.
+# Prints a plain name for the graphics a screen hangs on, from its
+# driver's name.
 plain_driver() {
   case "$1" in
     i915 | xe) echo "Intel graphics" ;;
@@ -127,8 +130,8 @@ plain_driver() {
   esac
 }
 
-# Prints the fans' speeds, and the temperatures the laptop sets them
-# from, over the watch of $2 seconds.
+# Prints the report's section on the fans, over the watch of $2 seconds.
+# It gives their speeds, and the temperatures the laptop sets them from.
 details_fans() {
   local label low mean high percent line temps="" found=0
   echo "FANS, over ${2} seconds (lowest / average / highest)"
@@ -147,8 +150,9 @@ details_fans() {
   [ -z "${temps}" ] || say "  " "    " "The laptop sets their speed from these temperatures: ${temps}."
 }
 
-# Prints how busy, fast and hot the processor was over the watch of $2
-# seconds, how long heat slowed it, and its settings.
+# Prints the report's section on the processor, over the watch of $2
+# seconds. It gives how busy, fast and hot it was, and how long heat
+# slowed it. Then it gives the processor's settings.
 details_processor() {
   local threads busy percent centi apps system hardware waiting mean most top low average high
   local point limit offset slowed share hours days
@@ -181,7 +185,8 @@ details_processor() {
   say "  " "    " "Power profile: $(fact "$1" profile). Turbo: $(fact "$1" turbo). Top speed allowed: $(fact "$1" max_perf)%. Its own energy setting: $(fact "$1" epp)."
 }
 
-# Prints the apps and services that kept the processor busiest.
+# Prints the report's section on the apps and services that kept the
+# processor busiest.
 details_apps() {
   local threads centi name programs found=0
   echo "BUSIEST APPS AND SERVICES, in threads kept busy on average"
@@ -197,8 +202,9 @@ details_apps() {
   [ "${found}" = 1 ] || echo "  None used a share that shows."
 }
 
-# Prints the graphics mode, the NVIDIA card's state and the programs
-# using it, and the screens.
+# Prints the report's section on the graphics. It gives the graphics
+# mode, the NVIDIA card's state and the programs using it. Then it lists
+# the screens.
 details_graphics() {
   local state name pstate watts whole use clock top heat share user kind users="" screens=""
   local connector driver where on words
@@ -231,7 +237,7 @@ details_graphics() {
   say "  " "    " "Screens: ${screens:-none connected}."
 }
 
-# Prints the charger, the battery and the lid.
+# Prints the report's section on the charger, the battery and the lid.
 details_power() {
   local line="" ac charge status lid
   echo "POWER AND LID"
@@ -249,9 +255,11 @@ details_power() {
   say "  " "    " "${line:-The system shows no charger, battery or lid.}"
 }
 
-# Prints the parts other than the processor that were warm, the disks'
-# writes, the programs writing most to the system log, and any command
-# stopped at its time limit.
+# Prints the last sections of what the script measured:
+#   - the parts other than the processor that were warm
+#   - the disks that read or wrote
+#   - the programs that wrote most to the system log
+#   - any command stopped at its time limit
 details_rest() {
   local part label high mark crit line found=0 disk wrote read total count name writers=""
   echo "OTHER WARM PARTS, ${WARM_C}°C or more at their highest"
@@ -298,7 +306,8 @@ details_rest() {
   fi
 }
 
-# Prints what the report measured, from the facts $1.
+# Prints the report's sections on what the script measured, from the
+# facts $1.
 print_details() {
   local window
   window="$(fact "$1" window)" || window="-"
@@ -315,14 +324,16 @@ print_details() {
   details_rest "$1"
 }
 
-# Prints a line of the reasons for the fans: a score, by which the
-# reasons are ordered, the reason $2 and what could help $3.
+# Prints one reason for the fans, as a line for print_reasons to sort.
+# Its fields are the score $1, the reason $2 and what could help $3. The
+# higher the score, the earlier the reason comes.
 reason() {
   printf '%s\t%s\t%s\n' "$1" "$2" "$3"
 }
 
-# The reason when the processor reached, or came near, the temperature at
-# which heat slows it, or heat slowed it during the watch.
+# The reason when the processor ran hot. It counts when the processor
+# came within 2°C of where heat slows it. It counts too when heat slowed
+# it during the watch.
 reason_heat() {
   local low average high point limit offset slowed mean most top profile text help
   IFS=$'\t' read -r low average high < <(fact "$1" package_temp) || return 0
@@ -356,8 +367,9 @@ reason_heat() {
   reason $((40 + ${slowed/-/0})) "${text}" "${help}"
 }
 
-# The reason when the NVIDIA card is awake and drew 10 W or more, or a
-# program computes on it.
+# The reason when the NVIDIA card was awake and working. It counts when
+# the card drew 10 W or more. It counts too when a program computed on
+# it. It needs an answer from the card's tool.
 reason_graphics() {
   local state name pstate watts whole use clock top heat share user kind users="" computing=""
   local connector driver where on outside=0 ports="" mode text help score
@@ -399,8 +411,9 @@ reason_graphics() {
   reason "${score}" "${text}" "${help}"
 }
 
-# The reason when the processor was busy with one thread or more on
-# average, or one app kept half a thread busy.
+# The reason when the processor was busy. It counts when one thread or
+# more was kept busy on average. It counts too when one app kept half a
+# thread or more busy.
 reason_load() {
   local busy percent centi threads share whole name programs apps="" count=0 first=0
   IFS=$'\t' read -r busy percent centi < <(fact "$1" busy) || return 0
@@ -418,8 +431,8 @@ reason_load() {
     "An app you are not using should use almost none. One that uses much more may be busy with a page, or stuck; closing that page, or the app, and opening it again often helps."
 }
 
-# The reason when heat slowed the processor for 5% or more of the time
-# since the laptop started.
+# The reason when heat often slowed the processor since the laptop
+# started. It counts when that was 5% or more of the time.
 reason_history() {
   local share hours days
   IFS=$'\t' read -r share hours days < <(fact "$1" throttle_total) || return 0
@@ -429,8 +442,12 @@ reason_history() {
     "This counts heavy work too. If it stays high on days of light work, dust in the fans and vents, or old heat paste, may be holding the cooling back; cleaning them, or asking System76 support, would help."
 }
 
-# The other reasons: other hot parts, a closed lid, a charging battery,
-# busy disks and a program flooding the system log.
+# The other reasons, each with a fixed score, highest first:
+#   - other parts that reached HOT_C
+#   - a charging battery
+#   - a closed lid
+#   - disks that wrote BUSY_DISK_MB MB a second or more
+#   - a program that wrote LOG_FLOOD_LINES lines or more to the system log
 reason_rest() {
   local part label high mark crit parts="" charge status count name rate whole
   while IFS=$'\t' read -r part label high mark crit; do
@@ -457,8 +474,8 @@ reason_rest() {
   fi
 }
 
-# Prints the fans' speed and the temperatures the laptop sets it from,
-# as the opening of the reasons.
+# Prints how fast the fans ran, as the opening of the reasons. It also
+# gives the temperatures the laptop sets their speed from.
 opening() {
   local label low mean high percent fans="" sum=0 count=0 temps=""
   while IFS=$'\t' read -r label low mean high percent; do
@@ -483,8 +500,9 @@ opening() {
   fi
 }
 
-# Prints the likely reasons for the fans, from the facts $1, the largest
-# first, each with what could help.
+# Prints the likely reasons for the fans, from the facts $1. They come
+# largest first, each with what could help. When no reason applies, it
+# says that nothing stands out.
 print_reasons() {
   local list score text help number=0
   echo "WHY THE FANS ARE RUNNING"

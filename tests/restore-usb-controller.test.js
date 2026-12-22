@@ -3,16 +3,18 @@
 /**
  * @file tests/restore-usb-controller.test.js
  * @description When `bin/restore-usb-controller.sh` resets the laptop's
- *   main USB controller and when it leaves it alone. The script decides
- *   from this boot's kernel log: it resets after the kernel's "HC died"
- *   or "Host System Error" about the controller, asks for a typed YES
- *   first after the second, and changes nothing in every other case.
+ *   main USB controller, and when it leaves it alone. The script decides
+ *   from this boot's kernel log. It resets after the kernel's "HC died"
+ *   or "Host System Error" about the controller. After the second, it
+ *   first asks for a typed YES. In every other case it changes nothing.
+ *   These tests also cover its options and its help.
  *
  *   Each test runs the script through `runRestore`
- *   (`tests/helpers/usb-scene.js`), in a sandbox in which a stand-in
- *   records the two writes of the reset and makes neither, and the
- *   kernel log and the list of USB devices are made up. What the script
- *   does after the reset, as it waits for the devices, is in
+ *   (`tests/helpers/usb-scene.js`), in a sandbox. There the kernel log
+ *   and the list of USB devices are made up. A stand-in records the two
+ *   writes of the reset, and makes neither.
+ *
+ *   The tests of the wait for the devices after the reset are in
  *   `tests/restore-usb-controller-wait.test.js`.
  */
 
@@ -52,15 +54,15 @@ describe("restore-usb-controller.sh, reading its options", () => {
     const help = runRestore({ args: ["--help"] }).stdout.replace(/\s+/g, " ");
     assert.match(
       help,
-      / takes it as complete when it has stayed the same for 3 seconds\. It waits up to 30 seconds\. /,
+      / takes the list as complete when it has stayed the same for 3 seconds\. It waits up to 30 seconds\. /,
     );
     assert.match(
       help,
-      / It looks once more before it lists them, because the controller can fail again within seconds of a reset\. /,
+      / The controller can fail again within seconds of a reset\. So the script looks once more before it lists the devices\. /,
     );
     assert.match(
       help,
-      / no device came back after it, or the controller failed again after it\. 2 An unknown option, or it was run with sudo\. /,
+      / No device came back after the reset\. - The controller failed again after the reset\. 2 An unknown option, or it was run with sudo\. /,
     );
   });
 

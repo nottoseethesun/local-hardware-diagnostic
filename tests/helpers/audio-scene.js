@@ -2,27 +2,34 @@
 
 /**
  * @file tests/helpers/audio-scene.js
- * @description What the tests of `bin/fix-audio.sh` share: one call that
- *   runs the script in a sandbox against a made-up state of the audio
- *   services. The script looks at Yeti-Boosted twice, before it restarts
- *   the audio services and after, so a test describes two scenes, one
- *   for each phase, and the kernel's messages.
+ * @description What the tests of `bin/fix-audio.sh` share. The main part
+ *   is `runAudio`. It runs the script in a sandbox, against a made-up
+ *   state of the audio services.
  *
- *   A scene says whether the audio services answer, which microphones
- *   they list, which one feeds Yeti-Boosted, what each gives when
- *   listened to, and whether Yeti-Boosted is muted. `runAudio` writes
- *   each scene as the fixtures the stand-in commands answer from
- *   (`tests/stand-ins/commands.sh`), runs the script, and gives back its
- *   exit status and output with the calls it made and the log it saved.
- *   It fails the test when the script ran `sudo`, which the script must
- *   never do, whatever the scene. The script reads two parts of itself
- *   in from the `lib/` folder beside its `bin/` folder, so `runAudio` can
- *   also start it by a bare file name, through a link in another folder,
- *   or as a copy of its one file with no `lib/` beside it.
- *   A test names only how its scenes differ from `WORKING`, in which the
- *   Yeti X feeds Yeti-Boosted and both give a steady tone.
+ *   The script looks at Yeti-Boosted twice: before it restarts the audio
+ *   services, and after. So a test describes two scenes, one for each
+ *   phase, and the kernel's messages. A scene says whether the audio
+ *   services answer, and which microphones they list. It also says which
+ *   microphone feeds Yeti-Boosted, and whether Yeti-Boosted is muted.
+ *   Last, it says what Yeti-Boosted and the Yeti X each give when
+ *   listened to. A test names only how its scenes differ from `WORKING`.
+ *   In `WORKING`, the Yeti X feeds Yeti-Boosted, and both give a steady
+ *   tone.
  *
- *   It is a file of its own because two test files use it:
+ *   `runAudio` writes each scene as fixtures, which the stand-in commands
+ *   answer from. The stand-ins are in `tests/stand-ins/commands.sh`. Then
+ *   it runs the script, and gives back its exit status and output. It
+ *   also gives back the calls the script made, and the log it saved. It
+ *   fails the test when the script ran `sudo`, which the script must
+ *   never do.
+ *
+ *   The script reads in its two other parts from `lib/`, beside its
+ *   `bin/` folder. To test that, `runAudio` can start it in two more
+ *   ways. One is through a link in another folder, by the link's bare
+ *   name. The other is as a copy of its one file, with no `lib/` beside
+ *   it.
+ *
+ *   It is a file of its own because two test files use it. They are
  *   `tests/fix-audio.test.js` and `tests/fix-audio-usb-report.test.js`.
  */
 
@@ -48,7 +55,11 @@ const YETI = "alsa_input.usb-Blue_Microphones_Yeti_X_TEST0001-00.iec958-stereo";
 /** The webcam's microphone, which stands in when the Yeti X is gone. */
 const BRIO = "alsa_input.usb-046d_Logitech_BRIO_TEST0002-03.analog-stereo";
 
-/** The commands the script runs that a sandbox plays with the stand-in. */
+/**
+ * The commands a sandbox plays with the stand-in: those the script runs,
+ * and `sudo`. The script must never run `sudo`. Its stand-in records any
+ * call, for `runAudio` to catch.
+ */
 const STAND_INS = [
   "date",
   "id",
@@ -91,8 +102,8 @@ const SAMPLES = 4800;
  * @property {string|null} feeder  The microphone connected to
  *   Yeti-Boosted, or null for none.
  * @property {"tone"|"zeros"|"none"} boostedSound  What listening to
- *   Yeti-Boosted gives: samples of 0.25 and -0.25 in turn, samples of
- *   zero, or no data.
+ *   Yeti-Boosted gives. A "tone" is samples of 0.25 and -0.25 in turn.
+ *   The "zeros" are samples of zero, and "none" is no data.
  * @property {"tone"|"zeros"|"none"} yetiSound  The same for the Yeti X's
  *   microphone.
  * @property {boolean} muted  Whether Yeti-Boosted is muted.
@@ -134,9 +145,9 @@ function usbRecordsWithoutYeti() {
 }
 
 /**
- * Raw sound, as 32-bit little-endian samples.
- * @param {"tone"|"zeros"} kind  A tone of 0.25 and -0.25 in turn, whose
- *   loudest moment and average are both -12.0 dB, or silence.
+ * Raw sound, as 32-bit little-endian floating-point samples.
+ * @param {"tone"|"zeros"} kind  A tone of 0.25 and -0.25 in turn, or
+ *   silence. The tone's loudest moment and average are both -12.0 dB.
  * @returns {Buffer}
  */
 function sound(kind) {
@@ -217,13 +228,12 @@ function makeAudioSandbox() {
 /**
  * Puts the script where a run is to start it from, and gives that path.
  * @param {import("./sandbox").Sandbox} sandbox  The run's sandbox.
- * @param {"link"|"alone"} [as]  `link` for a link to the script in the
- *   sandbox folder, `alone` for a copy of the script's one file in a
- *   `bin/` folder that has no `lib/` beside it. The script itself when
- *   left out.
+ * @param {"link"|"alone"} [as]  How to start the script. `link` puts a
+ *   link to it in the sandbox folder. `alone` copies its one file into a
+ *   `bin/` folder that has no `lib/` beside it. When it is left out, the
+ *   script is run where it is.
  * @returns {string}  The path to run. For `link` it is the link's bare
- *   name, which a run resolves against the sandbox folder, its working
- *   folder.
+ *   name. A run finds it in the sandbox folder, its working folder.
  */
 function scriptAs(sandbox, as) {
   if (as === "link") {
@@ -243,24 +253,27 @@ function scriptAs(sandbox, as) {
 /**
  * What one run of `bin/fix-audio.sh` gave.
  * @typedef {object} AudioRun
- * @property {number|null} status  The exit status.
+ * @property {number|null} status  The exit status, or null when the run
+ *   was stopped at its time limit.
  * @property {string} stdout  What it printed to standard output.
  * @property {string} stderr  What it printed to standard error.
  * @property {string[]} calls  Every call a stand-in recorded, in order.
  * @property {string} home  The folder the script saw as the home folder.
- * @property {string[]} logs  The files it left under that folder.
- * @property {string} log  The text of the one file it left, or the empty
- *   string when it left none or several.
+ * @property {string[]} logs  The files under that folder after the run,
+ *   as paths below it.
+ * @property {string} log  The text of the only file under the home
+ *   folder after the run. It is the empty string when there are none or
+ *   several.
  */
 
 /**
  * Runs `bin/fix-audio.sh` in a new sandbox.
  * @param {object} [setup]
  * @param {string[]} [setup.args]  The script's arguments.
- * @param {"link"|"alone"} [setup.as]  How the script is started: by a
- *   bare file name, through a link to it in another folder, or as a copy
- *   of its one file without the parts it reads in from `lib/`. By its
- *   own full path when left out.
+ * @param {"link"|"alone"} [setup.as]  How the script is started. `link`
+ *   runs it through a link in another folder, by the link's bare name.
+ *   `alone` runs a copy of its one file, without the parts in `lib/`.
+ *   When left out, the script runs from its own full path.
  * @param {Partial<Scene>} [setup.before]  How the scene before the
  *   restart differs from `WORKING`.
  * @param {Partial<Scene>} [setup.after]  How the scene after the restart

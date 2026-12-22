@@ -2,16 +2,21 @@
 
 /**
  * @file tests/helpers/fan-laptop.js
- * @description Writes a made-up laptop's `/proc` and `/sys` files from a
- *   scene of `tests/helpers/fan-scene.js`, for one end of the watch that
- *   `bin/diagnose-fans.sh` makes: its processes and their control groups,
- *   the processor's time counts, the disks' counts and the lid, then the
- *   sensors, the processor's speed and settings, the graphics, the
- *   screens, the charger and the batteries. Each file holds what the
- *   system's own file of that name holds, in the same form, so the script
- *   reads it as it reads the real one. It is a file of its own so that
- *   `tests/helpers/fan-scene.js`, which holds the scenes and runs the
- *   script, stays within this project's 500 lines of code a file.
+ * @description Writes the files of a made-up laptop, for the tests of
+ *   `bin/diagnose-fans.sh`. That script watches the laptop through its
+ *   `/proc` and `/sys` files. This file writes made-up copies of them
+ *   from a scene of `tests/helpers/fan-scene.js`. Each call writes them
+ *   for one end of the watch.
+ *
+ *   Each file holds what the system's file of that name holds, in the
+ *   same form. So the script reads it as it reads the real one. Under
+ *   `/proc` go the processes, each with its control group. There too go
+ *   the processor's time counts, the disks' counts and the lid. Under
+ *   `/sys` goes the rest, such as the sensors, the screens and the
+ *   batteries.
+ *
+ *   It is a file of its own to keep `tests/helpers/fan-scene.js` within
+ *   this project's limit. That limit is 500 lines of code a file.
  */
 
 const fs = require("node:fs");
@@ -230,7 +235,8 @@ function writeSys(sys, scene, end) {
 
 /**
  * Writes the made-up laptop's `/proc` and `/sys` files for one end of the
- * watch, as the folders `proc/` and `sys/` in a folder.
+ * watch. They go in the folders `proc/` and `sys/`, inside the folder
+ * given.
  * @param {string} folder  The folder, such as the sandbox's `fan-before/`.
  * @param {object} scene  The scene.
  * @param {number} end  0 for the start of the watch, 1 for its end.

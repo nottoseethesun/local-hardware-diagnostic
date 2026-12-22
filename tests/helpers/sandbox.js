@@ -2,30 +2,34 @@
 
 /**
  * @file tests/helpers/sandbox.js
- * @description A sandbox in which a test runs one of this project's shell
- *   scripts without letting it reach the laptop's own commands. The
- *   scripts in `bin/` restart the audio services and reset a USB
- *   controller, and a test that did either for real would cut off the
- *   owner's microphones or every USB device.
+ * @description The sandbox in which a test runs one of this project's
+ *   shell scripts. The scripts act on the laptop itself. `fix-audio.sh`
+ *   restarts the audio services, which cuts off the owner's microphones.
+ *   `restore-usb-controller.sh` resets a USB controller, which cuts off
+ *   every USB device. The others read the laptop's own state, and write
+ *   into the home folder. A test must do none of this for real.
  *
- *   A sandbox is a folder in the system's temp directory that holds
- *   `stub/`, `real/` and `home/`. `stub/` gets one launcher per stand-in
- *   command: a two-line script, named for the command, that runs
- *   `tests/stand-ins/commands.sh` with the command's name in `PLAYS`.
- *   That file plays the command and appends every call to one file. The
- *   sandbox writes each launcher as runnable itself, so the tests do not
- *   depend on the file modes of this folder's own files. `real/`
- *   gets one link per harmless system tool the script needs, such as
- *   `awk`, taken from a fixed list of system folders and never from the
- *   developer's own `PATH`. `run` starts the script with a `PATH` of
- *   those two folders and nothing else, and with `home/` as its home
- *   folder. A command that is neither a stand-in nor a linked tool is
- *   then not found, so the script fails where a test can see it, and the
- *   script's logs land in `home/`, never in the owner's `~/logs/`.
+ *   A sandbox is a folder in the system's temp directory. Its `stub/`
+ *   folder gets a launcher for each stand-in command, named for the
+ *   command. Each launcher is a two-line script that runs
+ *   `tests/stand-ins/commands.sh`, with the command's name in `PLAYS`.
+ *   That file plays the command, and appends each call to one file.
+ *   `real/` gets a link to each harmless system tool the script needs,
+ *   such as `awk`. Each comes from a fixed list of system folders, never
+ *   from the developer's own `PATH`. `home/` is the script's home
+ *   folder. So its logs land there, never in the owner's `~/logs/`.
  *
- *   The tests of each script in `bin/` use it, which is why it is a
- *   file of its own. Every sandbox is removed when the test process
- *   exits, by one exit hook for them all.
+ *   `run` starts the script with bash, with a `PATH` of `stub/` and
+ *   `real/` alone. A command that is neither a stand-in nor a linked tool
+ *   is then not found. So the script fails where a test can see it.
+ *
+ *   The sandbox writes each launcher as runnable itself. So the tests do
+ *   not depend on the file modes of this folder's own files. One exit
+ *   hook removes every sandbox when the test process exits. It is a file
+ *   of its own because the tests of every script use it.
+ *
+ *   In short, the stand-ins play the commands a test keeps from the
+ *   laptop. Harmless tools run for real, and no other command is found.
  */
 
 const fs = require("node:fs");
@@ -43,9 +47,9 @@ const FIXTURES = path.join(__dirname, "..", "fixtures");
 const SYSTEM_FOLDERS = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 
 /**
- * Commands a sandbox refuses to link for real: each can change the
- * laptop, or reads its devices, its audio services, its system log, its
- * power settings or its NVIDIA card.
+ * Commands a sandbox refuses to link for real. Each can change the
+ * laptop, or reads its state. That state is its devices, audio services,
+ * system log, power settings or NVIDIA card.
  */
 const NEVER_REAL = new Set([
   "doas",
@@ -86,8 +90,8 @@ function removeAll() {
  * The path of a real tool, from the first system folder that has it.
  * @param {string} name  The tool's name, such as `awk`.
  * @returns {string}  The tool's absolute path.
- * @throws {Error} When the name is one a sandbox never runs for real, or
- *   when no system folder has the tool.
+ * @throws {Error} When a sandbox never runs the tool for real, or no
+ *   system folder has it.
  */
 function realPath(name) {
   if (NEVER_REAL.has(name)) {
@@ -150,8 +154,10 @@ function filesUnder(folder) {
  *   Runs a script with bash. `input` is what the script reads from
  *   standard input, nothing when left out. `env` adds to the variables
  *   the script and the stand-ins see.
- * @property {() => string[]} calls  Every call a stand-in recorded so
- *   far, in order, each as the command's name and its arguments.
+ * @property {() => string[]} calls  Every line the stand-ins recorded so
+ *   far, in order. Most are a call: the command's name and its
+ *   arguments. The stand-in for sudo also records what it was given to
+ *   write.
  * @property {() => string[]} homeFiles  The files the script has left
  *   under its home folder.
  */

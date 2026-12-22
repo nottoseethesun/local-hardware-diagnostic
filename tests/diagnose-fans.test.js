@@ -2,15 +2,18 @@
 
 /**
  * @file tests/diagnose-fans.test.js
- * @description How `bin/diagnose-fans.sh` reads its options and its
- *   parts, what it asks the system, and the report it saves. The script
- *   reads the laptop's own processes, sensors and system log, so no test
- *   runs it against the laptop: each runs it in a sandbox
- *   (`tests/helpers/sandbox.js`) against a made-up laptop
- *   (`tests/helpers/fan-scene.js`), and checks its exit status, what it
- *   printed, the commands it would have run and the report it saved. What
- *   the report says of the laptop is in
- *   `tests/diagnose-fans-reasons.test.js`.
+ * @description Tests of how `bin/diagnose-fans.sh` runs. That script
+ *   says why the laptop's fans are running. These tests check how it
+ *   reads its options and its parts. They also check what it asks the
+ *   system, and the report it saves. What the report says of the laptop
+ *   is tested in `tests/diagnose-fans-reasons.test.js`.
+ *
+ *   The script reads the laptop's own processes, sensors and system log.
+ *   So no test runs it against the laptop. Each test runs it in a sandbox
+ *   (`tests/helpers/sandbox.js`), against a made-up laptop
+ *   (`tests/helpers/fan-scene.js`). It then checks the script's exit
+ *   status and what it printed. It also checks the commands it would have
+ *   run, and the report it saved.
  */
 
 const { describe, it } = require("node:test");
@@ -28,10 +31,10 @@ const {
   runFans,
 } = require("./helpers/fan-scene");
 
-/** The folder of the script's parts that are files of their own. */
+/** The folder of the script's three other parts. */
 const PARTS = path.join(__dirname, "..", "lib");
 
-/** The script's three parts in `lib/`. */
+/** The file names of those three parts. */
 const PART_FILES = [
   "diagnose-fans-sample.sh",
   "diagnose-fans-read.sh",

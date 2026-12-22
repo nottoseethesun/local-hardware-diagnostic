@@ -2,31 +2,38 @@
 
 /**
  * @file tests/helpers/fan-scene.js
- * @description What the tests of `bin/diagnose-fans.sh` share: a made-up
- *   laptop for the script to watch, and one call, `runFans`, that runs the
- *   script in a sandbox (`tests/helpers/sandbox.js`) against it.
+ * @description What the tests of `bin/diagnose-fans.sh` share. That
+ *   script says why the laptop's fans are running. This file gives the
+ *   tests a made-up laptop for the script, called a scene. `runFans` runs
+ *   the script against a scene, in a sandbox (`tests/helpers/sandbox.js`).
  *
- *   The script reads the system's own files under `/proc` and `/sys`, at
- *   paths it keeps in two variables, `PROC_ROOT` and `SYS_ROOT`. A test
- *   cannot have the laptop's own counters and sensors say what it needs,
- *   so `runFans` writes two made-up copies of those files into the
- *   sandbox, from a scene: `fan-before/`, for the start of the watch, and
- *   `fan-after/`, for its end, with a link, `fan-now`, to the first. A
- *   small script in the sandbox reads `bin/diagnose-fans.sh` in with
- *   `source`, points the two variables at `fan-now/proc` and
- *   `fan-now/sys`, and calls its `main`, as the script's own last lines
- *   do. The stand-in for `sleep` returns at once and points the link at
- *   `fan-after/`, so the watch ends at its first second, and no test waits
- *   a real one. The script reads the sensors once before its first sleep,
- *   from `fan-before/`, and once after each, from `fan-after/`.
+ *   The script reads the system's own files under `/proc` and `/sys`. A
+ *   test cannot have the laptop's own counters and sensors say what it
+ *   needs. So `runFans` writes two made-up copies of those files into the
+ *   sandbox, from the scene. `fan-before/` is for the start of the watch,
+ *   and `fan-after/` for its end. A link, `fan-now`, points at the first.
  *
- *   `tests/helpers/fan-laptop.js` writes those files from the scene. The
- *   commands that ask the system, `system76-power`, `nvidia-smi` and
- *   `journalctl`, are stand-ins that answer from the scene too. In every
- *   sandbox the clock reads 2026-03-14 13:05:44, which names the report.
+ *   The script keeps those files' folders in two variables, `PROC_ROOT`
+ *   and `SYS_ROOT`. A small script in the sandbox reads
+ *   `bin/diagnose-fans.sh` in with `source`. It points the two variables
+ *   at `fan-now/proc` and `fan-now/sys`. Then it calls the script's
+ *   `main`, as the script's own last lines do.
  *
- *   It is a file of its own because two test files use it:
- *   `tests/diagnose-fans.test.js` and `tests/diagnose-fans-reasons.test.js`.
+ *   The stand-in for `sleep` returns at once, and points the link at
+ *   `fan-after/`. So the script reads the sensors once from `fan-before/`,
+ *   before its first sleep. After each sleep, it reads them from
+ *   `fan-after/`. The watch thus ends at its first second, and no test
+ *   waits a real one.
+ *
+ *   `tests/helpers/fan-laptop.js` writes the made-up files from the scene.
+ *   The stand-ins for the commands that ask the system answer from the
+ *   scene too. These are `system76-power`, `nvidia-smi` and `journalctl`.
+ *   In every sandbox, the clock reads 2026-03-14 13:05:44, which names the
+ *   report.
+ *
+ *   It is a file of its own because two test files use it. They are
+ *   `tests/diagnose-fans.test.js` and
+ *   `tests/diagnose-fans-reasons.test.js`.
  */
 
 const fs = require("node:fs");
@@ -72,7 +79,10 @@ const USER = "/user.slice/user-1000.slice/user@1000.service";
 /** A terminal tab's control group. Its ID must not reach the report. */
 const TAB = `${USER}/app.slice/app-org.gnome.Terminal.slice/vte-spawn-0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0.scope`;
 
-/** The computer's name in the made-up system log. It must not reach the report. */
+/**
+ * The computer's name in the made-up system log. It must not reach the
+ * report.
+ */
 const HOST = "host-7f3a";
 
 /** A file named in the made-up system log. It must not reach the report. */
@@ -115,7 +125,7 @@ function logLines(count, writer, message) {
  * @property {string} group  Its control group's path, `/` for a thread
  *   of the kernel.
  * @property {Array<number|null>} ticks  The processor ticks it has used
- *   at the start of the watch and at its end, null when it is not
+ *   at the watch's start and at its end. Each is null when it is not
  *   running then.
  * @property {number} [start]  When it started, in ticks since the laptop
  *   started. 1000 when left out.
@@ -123,10 +133,10 @@ function logLines(count, writer, message) {
  */
 
 /**
- * A laptop that is warm and busy enough for every reason but a charging
- * battery and busy disks. Each pair of numbers is the value at the start
- * of the watch and at its end. Temperatures are in thousandths of a °C,
- * as the system gives them, and speeds in kHz.
+ * A laptop that is warm and busy. It has every reason for the fans but
+ * two: a charging battery and busy disks. Each pair of numbers holds the
+ * value at the watch's start, then at its end. Temperatures are in
+ * thousandths of a °C, as the system gives them. Speeds are in kHz.
  * @returns {object}  A new scene, which a test may change before running.
  */
 function busyScene() {
@@ -355,8 +365,8 @@ function busyScene() {
 }
 
 /**
- * A laptop that is cool and nearly idle, with its NVIDIA card asleep and
- * its lid open: nothing in it stands out as a reason for the fans.
+ * A laptop in which nothing stands out as a reason for the fans. It is
+ * cool and nearly idle, with its NVIDIA card asleep and its lid open.
  * @returns {object}  A new scene.
  */
 function quietScene() {
@@ -420,10 +430,11 @@ function makeFanSandbox(standIns = STAND_INS) {
  * @param {object} [setup]
  * @param {string[]} [setup.args]  The script's arguments.
  * @param {object} [setup.scene]  The made-up laptop, `busyScene()` when
- *   left out. With null, the script's file itself is run, which suits a
+ *   left out. With null, the script's file itself is run. That suits a
  *   test whose run ends before it reads the laptop.
  * @param {string[]} [setup.standIns]  The commands to play with the
- *   stand-in, to leave one out as if it were not installed.
+ *   stand-in, `STAND_INS` when left out. A test leaves a command out to
+ *   have it seem not installed.
  * @param {string[]} [setup.markers]  Markers to write into the sandbox,
  *   such as `no-journal`.
  * @param {Object<string, string>} [setup.homeFiles]  Files to write

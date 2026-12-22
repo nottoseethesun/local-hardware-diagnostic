@@ -3,67 +3,75 @@
 # restore-usb-controller.sh
 #
 # Brings the laptop's main USB controller back, without a restart, after
-# it has failed.
+# it has failed. A restart would also bring it back, but would close
+# every open window.
 #
 # WHEN TO USE IT
 #
-# The main USB controller serves the USB hub and everything on it, the
-# trackpad, the cameras and Bluetooth. This script is for the two ways it
-# fails for good:
+# The main USB controller serves the USB hub, and everything on it. It
+# also serves the laptop's own camera and Bluetooth radio. This script is
+# for the two ways it fails and stays down:
 #
 # - The system gives up on it. The kernel log says "HC died", and every
 #   device on it disconnects.
 # - The controller stops itself. The kernel log says "Host System Error".
-#   The system keeps every device listed, but none of them works, and
-#   unplugging or plugging in a device changes nothing.
+#   The system keeps every device listed, but none of them works.
+#   Unplugging or plugging in a device changes nothing.
 #
-# The script leaves the controller alone in two other cases, where a
-# restart is the way back:
+# The script leaves the controller alone in two other cases:
 #
 # - USB is stuck, with devices resetting over and over while the kernel
 #   keeps trying.
-# - A device reset is stuck inside the kernel. The kernel log then shows
-#   a task "blocked for more than" two minutes in a USB reset. The
-#   controller reset would wait on that task and never finish.
+# - After a "Host System Error", a device reset is stuck inside the
+#   kernel. The kernel log then shows a task "blocked for more than" two
+#   minutes. The task is in a USB reset. The controller reset would wait
+#   on that task and never finish.
+#
+# In both cases, restart the laptop instead.
 #
 # WHAT IT DOES
 #
-# 1. It reads this boot's kernel log. If the controller has not failed
-#    in one of the two ways above, it lists the devices connected to it
-#    and stops, changing nothing. On a working controller, a reset would
-#    cut off every device on it for a moment.
-# 2. It saves the controller's state to ~/logs/usb-evidence/, in a file
-#    named for the time, because the reset erases it. The file holds the
-#    controller's PCI status, driver and power state, and the devices
-#    still connected.
-# 3. It disconnects the controller from its driver, then connects it
-#    again. That resets the controller and finds its devices, much as a
-#    restart would. These are the two commands, and they need sudo:
+# 1. It reads this boot's kernel log, to see whether the controller has
+#    failed. A reset of a working controller would cut off its devices
+#    for a moment. So unless the log shows one of the two failures above,
+#    the script changes nothing. On a working controller, it lists the
+#    devices.
+# 2. It saves the controller's state, which the reset erases. The state
+#    goes in ~/logs/usb-evidence/, in a file named for the time. It holds
+#    the controller's PCI status, driver and power state, and the devices
+#    still connected. If the state cannot be saved, the script stops and
+#    changes nothing.
+# 3. It resets the controller, much as a restart would. It disconnects
+#    the controller from its driver, then connects it again. The two
+#    commands need sudo:
 #      echo 0000:00:14.0 | sudo tee /sys/bus/pci/drivers/xhci_hcd/unbind
 #      echo 0000:00:14.0 | sudo tee /sys/bus/pci/drivers/xhci_hcd/bind
 # 4. It waits for the devices to come back, then lists them. The system
-#    finds them one after another over several seconds, so the script
-#    reads the list once a second and takes it as complete when it has
-#    stayed the same for 3 seconds. It waits up to 30 seconds. The
-#    laptop's own camera and Bluetooth radio are on this controller, so
-#    if no device has come back by then, USB is still down: the script
-#    says so and ends with exit code 1.
-# 5. It looks once more before it lists them, because the controller can
-#    fail again within seconds of a reset. If the kernel log says it has,
-#    or the devices that came back are gone again, the script says so and
+#    finds them one after another over several seconds. So the script
+#    reads their list once a second. It takes the list as complete when
+#    it has stayed the same for 3 seconds. It waits up to 30 seconds. The
+#    laptop's own camera and Bluetooth radio are on this controller. So
+#    if no device has come back by then, USB is still down. The script
+#    then says so and ends with exit code 1. If the list is still
+#    changing at 30 seconds, it lists what is there.
+# 5. The controller can fail again within seconds of a reset. So the
+#    script looks once more before it lists the devices. If the kernel
+#    log says the controller failed again, the script says so. It says so
+#    too when the devices that came back are gone again. Either way, it
 #    ends with exit code 1.
 #
-# After a "Host System Error" the kernel still holds every device, so the
-# reset has more to undo than after "HC died". The script says so and
-# asks you to type YES before step 2. Save your work in other windows
-# first. If the reset hangs for more than a minute, or USB stays down,
-# restart the laptop.
+# After a "Host System Error", the script asks you to type YES before
+# step 2. The kernel then still holds every device. So the reset has more
+# to undo than after "HC died". Save your work in other windows first. If
+# the reset hangs for over a minute, or USB stays down, restart the
+# laptop.
 #
 # HOW TO RUN IT
 #
-# Run it on the laptop as yourself, not with sudo. It asks for your
-# password once, at step 3:
+# Run it on the laptop as yourself, not with sudo:
 #   bash ~/code/local-hardware-diagnostic/bin/restore-usb-controller.sh
+#
+# It asks for your password itself, once, at step 3.
 #
 # Options:
 #   --check  Say whether the controller has failed and can be reset, and
@@ -71,16 +79,24 @@
 #   --help   Show this text.
 #
 # Exit codes:
-#   0  The controller was reset or needed no reset, you did not type YES,
-#      or --check or --help ran.
-#   1  The kernel log says nothing about the controller, a device reset
-#      is stuck in the kernel, the state could not be saved, the reset
-#      failed, no device came back after it, or the controller failed
-#      again after it.
+#   0  The reset brought the devices back, or the controller had not
+#      failed. Or you did not type YES, --check found it can be reset, or
+#      --help ran.
+#   1  Something went wrong:
+#      - The kernel log says nothing about the controller.
+#      - A device reset is stuck in the kernel.
+#      - The state could not be saved.
+#      - The reset failed.
+#      - No device came back after the reset.
+#      - The controller failed again after the reset.
 #   2  An unknown option, or it was run with sudo.
 #
 # It is for the owner to run. Under this project's working rules, Claude
 # never resets a USB controller.
+#
+# In short: it resets the controller only when the kernel log says it
+# has failed. Run it with --check first, which changes nothing, and do as
+# it says.
 
 set -u
 
@@ -92,34 +108,38 @@ evidence="${HOME}/logs/usb-evidence"
 # The folder in which the system lists every USB device, by port.
 usb_devices="/sys/bus/usb/devices"
 
-# After a reset: the most seconds to wait for the devices to come back,
-# and the seconds their list must stay the same to count as complete.
+# The wait for the devices after a reset, in seconds. The first is the
+# most it waits. The second is how long their list must stay the same to
+# count as complete.
 devices_wait_seconds=30
 devices_quiet_seconds=3
 
-# The kernel's lines that mark the controller starting, the system giving
-# up on it, and the controller stopping itself.
+# The kernel's lines about the controller's state. They mark its start,
+# the system giving up on it, and the controller stopping itself.
 state_pattern='^xhci_hcd 0000:00:14\.0: (xHCI Host Controller|HC died|WARNING: Host System Error)'
 
-# Prints this file's opening comment, which is its help: each line from
-# the third up to the first that is not a comment, without the "# ".
+# Prints this file's opening comment, which is its help. It starts at the
+# third line, and stops where the comment ends. It prints each line
+# without its leading "# ".
 usage() {
   awk 'NR > 2 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
 }
 
-# Prints the kernel's last line about the controller in this boot: its
-# start, "xHCI Host Controller", the system giving up on it, "HC died",
-# or the controller stopping itself, "Host System Error". Prints nothing
-# when the log for this boot holds none of them.
+# Prints the kernel's last line about the controller's state in this
+# boot. Prints nothing when the log for this boot has no such line. The
+# line says one of three things:
+#   xHCI Host Controller  the controller started
+#   HC died               the system gave up on it
+#   Host System Error     the controller stopped itself
 last_word() {
   journalctl -k -b -o cat --no-pager | grep -E "${state_pattern}" | tail -n 1
 }
 
-# Succeeds when this boot's kernel log reports a task stuck in a USB
-# device reset since the controller last stopped itself. Such a task
-# holds a lock that the controller reset needs, so the reset would wait
-# on it and never finish. The second pattern holds the function names
-# that the kernel's report of such a task shows.
+# Succeeds when this boot's kernel log shows a task stuck in a USB device
+# reset. Such a task holds a lock that the controller reset needs. So the
+# controller reset would wait on it and never finish. It counts only what
+# the kernel logged since the controller last stopped itself. The second
+# pattern holds function names from the kernel's report of such a task.
 reset_is_stuck() {
   journalctl -k -b -o cat --no-pager | awk '
     /^xhci_hcd 0000:00:14\.0: WARNING: Host System Error/ { found = 0 }
@@ -127,10 +147,11 @@ reset_is_stuck() {
     END { exit found ? 0 : 1 }'
 }
 
-# Succeeds when this boot's kernel log reports, since the controller last
-# started, a memory access by the controller that the laptop's memory
-# protection blocked. The controller stops working at such a line, and
-# the kernel's line that says it failed can come some seconds later.
+# Succeeds when the laptop's memory protection has blocked a memory
+# access by the controller. It counts only what the kernel logged since
+# the controller last started. The controller stops working when that
+# happens. But the kernel's line that says it failed can come some
+# seconds later.
 blocked_since_start() {
   journalctl -k -b -o cat --no-pager | awk '
     /^xhci_hcd 0000:00:14\.0: xHCI Host Controller/ { found = 0 }
@@ -138,9 +159,10 @@ blocked_since_start() {
     END { exit found ? 0 : 1 }'
 }
 
-# Prints a USB device's name, or a note when the device gives none or
-# does not answer within two seconds. Reading the name waits for the
-# device's lock, which a stuck reset can hold for good.
+# Prints a USB device's name, read from its folder $1. Reading the name
+# waits for the device's lock. A stuck reset can hold that lock for good.
+# So it waits at most two seconds. It prints a note instead when the
+# device gives no name or does not answer.
 device_name() {
   local name status
   name="$(timeout 2 cat "$1/product" 2>/dev/null)"
@@ -152,9 +174,9 @@ device_name() {
   esac
 }
 
-# Prints the port of each USB device the system has on the controller
-# now, one a line. It reads no device, only the system's list of them, so
-# a device that does not answer cannot hold it up.
+# Prints, one a line, the port of each USB device on the controller now.
+# It reads only the system's list of devices, not the devices themselves.
+# So a device that does not answer cannot hold it up.
 device_ports() {
   local bus number dev port
   for bus in "${device}"/usb*; do
@@ -169,8 +191,9 @@ device_ports() {
   done
 }
 
-# Lists the USB devices at the ports it is given, by port, ID
-# (vendor:product) and name, or says there are none.
+# Lists the USB devices at the ports it is given, or says there are
+# none. Each line gives a device's port, its ID (vendor:product) and its
+# name.
 print_devices() {
   local dev port
   for port in "$@"; do
@@ -188,19 +211,19 @@ list_devices() {
   print_devices "${ports[@]}"
 }
 
-# Waits for the devices to come back after a reset, and prints one word
-# for how the wait ended:
-#   back      the list of devices has stayed the same for
-#             devices_quiet_seconds
+# Waits for the devices to come back after a reset. The system finds them
+# one after another over several seconds. It has found none yet when the
+# reset returns. So this reads their list once a second, from the moment
+# of the reset. It prints one word for how the wait ended:
+#   back      the list has stayed the same for devices_quiet_seconds
 #   changing  devices came back, and their list was still changing after
 #             devices_wait_seconds
 #   none      no device came back within devices_wait_seconds
 #   lost      devices came back, and then every one of them was gone
-# The system finds the devices one after another over several seconds,
-# and has found none yet when the reset returns. So this reads the list
-# once a second, from the moment of the reset. The laptop's own camera
-# and Bluetooth radio are among the devices, so a list that empties
-# means the controller has gone again, and the wait ends there.
+#
+# The laptop's own camera and Bluetooth radio are among the devices. So a
+# list that empties means the controller has gone again. The wait ends
+# there.
 wait_for_devices() {
   local waited=0 quiet=0 ports last=""
   while :; do
@@ -232,8 +255,10 @@ wait_for_devices() {
   fi
 }
 
-# Saves what the reset erases: the controller's PCI status, driver and
-# power state, and the devices still connected to it.
+# Saves the controller's state, which the reset erases, to a file named
+# for the time. It holds the controller's PCI status, driver and power
+# state. It also lists the devices still connected to it. Fails when the
+# folder or the file cannot be made.
 save_state() {
   local file
   file="${evidence}/$(date +%Y-%m-%d-%H%M)-state-before-controller-reset.txt"
@@ -253,16 +278,17 @@ save_state() {
   echo "Saved the controller's state to ${file}"
 }
 
-# Disconnects the controller from its driver, then connects it again.
-# sudo asks for the password at the first step, and the second reuses it.
-# Then waits for the devices to come back and lists them. Fails when
-# either step fails, when no device comes back, or when the controller
-# fails again after the reset.
+# Resets the controller, then waits for its devices to come back and
+# lists them. The reset disconnects the controller from its driver, then
+# connects it again. At the first step sudo asks for the password, and
+# the second reuses it. Fails when either step fails, or when no device
+# comes back. Also fails when the controller fails again after the reset.
 #
 # The controller can fail again within seconds of a reset, while this is
-# still waiting. So the kernel log and the list of devices are read once
-# more after all the waiting, the list last, and what this prints at the
-# end comes from that reading alone.
+# still waiting. So it looks once more after all the waiting. It reads
+# the kernel's last line about the controller, then the list of devices.
+# Last, it looks for a blocked memory access since the controller
+# started. What it prints at the end comes from these readings alone.
 reset_controller() {
   local outcome word ports
   echo "Resetting the main USB controller. sudo will ask for your password."
@@ -310,8 +336,9 @@ reset_controller() {
 }
 
 # Asks for a typed YES before the reset that follows a Host System Error.
-# The kernel then still holds every device, so the reset has more to undo
-# than after "HC died", and a hang would mean a forced restart.
+# The kernel then still holds every device. So the reset has more to undo
+# than after "HC died". A hang would then mean a forced restart. Succeeds
+# only when the answer is exactly YES.
 confirm_reset() {
   local answer=""
   echo "After a Host System Error the kernel still holds every device, so this reset has more to undo than after \"HC died\"."
@@ -378,7 +405,8 @@ main() {
   reset_controller
 }
 
-# Runs only when the file is run, not when a test reads it in with source.
+# Runs main only when the file itself is run. A test reads the file in
+# with source, changes its paths, then calls main.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   main "$@"
   exit $?

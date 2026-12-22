@@ -1,12 +1,16 @@
-# ── Project-specific ─────────────────────────────────────────────────────────
+# ── Project-specific ──────────────────────────────────────────────────────
 
-# One computer's own files: the settings of the scripts, the owner's
-# account of the failures, and the dated records of the investigation.
-# They name the computer and its owner and tell what happened and when,
-# so they stay off every remote. A folder named private/ is ignored
-# wherever it is. private.example/ is tracked: it holds an example of
-# each private file that a script reads. See "Configure" in README.md.
+# One computer's own files, in private/:
+#   - a script's settings;
+#   - the owner's account of the failures;
+#   - the dated records of the investigation.
+# They name the computer and its owner, and tell what happened and when.
+# So they stay off every remote. A folder named private/ is ignored
+# wherever it is. The folder private.example/ is tracked. It holds an
+# example of each private file that a script reads. See "Configure" in
+# README.md.
 private/
 
-# Claude Code's local settings, which hold paths that name the user.
+# Claude Code's own folder. Its local settings can hold paths that name
+# the user.
 .claude/

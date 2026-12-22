@@ -3,21 +3,25 @@
 /**
  * @file tests/collect-usb-ticket-files.test.js
  * @description How `bin/collect-usb-ticket-files.sh` reads the two files
- *   that belong to one computer and its owner: its settings file, whose
- *   one setting `LOGS_SINCE` names the first day of the logs to collect,
- *   and the owner's account of the failures, which it copies into the
- *   `README.txt` of the folder it collects. Both files are in the
- *   project's `private/` folder, which git ignores, and the script finds
- *   that folder beside its own `bin/` folder. So each test runs a copy
- *   of the script, in a `project/bin/` folder inside a sandbox
- *   (`tests/helpers/sandbox.js`), with the `project/private/` that the
- *   test writes beside it, and the owner's own `private/` is never read.
- *   Stand-ins play the commands that read the system log, the devices
- *   and the clock, which reads 2026-03-14 13:05 UTC. The script still
- *   reads the model, the operating system and the kernel's options from
- *   the laptop's own files, read-only, into `system.txt`, which no test
- *   checks. These tests cover the settings and the account, and not what
- *   the script picks out of the logs.
+ *   that belong to one computer and its owner. One is its settings file.
+ *   Its one setting, `LOGS_SINCE`, names the first day of the logs to
+ *   collect. The other is the owner's account of the failures. The script
+ *   copies it into the `README.txt` of the folder it collects. These
+ *   tests cover the settings and the account. They do not cover what the
+ *   script picks out of the logs.
+ *
+ *   Both files are in the project's `private/` folder, which git ignores.
+ *   The script finds that folder beside its own `bin/` folder. So each
+ *   test runs a copy of the script in a sandbox
+ *   (`tests/helpers/sandbox.js`). The copy sits in a `project/bin/`
+ *   folder there. The test writes its own `project/private/` beside it.
+ *   So the owner's own `private/` is never read.
+ *
+ *   Stand-ins play the commands that read the system log, the devices and
+ *   the clock. The clock reads 2026-03-14 13:05 UTC. The script still
+ *   reads some of the laptop's own files. They give the model, the
+ *   operating system and the kernel's options. The script only reads
+ *   them, for `system.txt`, which no test checks.
  */
 
 const { describe, it } = require("node:test");
@@ -168,9 +172,9 @@ function runCollect(setup = {}) {
 }
 
 /**
- * Asserts that a run stopped at its settings file: exit status 1, one
- * line on standard error, and nothing read from the system log or
- * written.
+ * Asserts that a run stopped at its settings file. It exited with status
+ * 1 and printed one line, on standard error. It read nothing from the
+ * system log, and wrote nothing.
  * @param {CollectRun} run  The run.
  * @param {string} reason  The line expected on standard error.
  */

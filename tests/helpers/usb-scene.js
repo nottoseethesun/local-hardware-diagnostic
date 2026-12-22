@@ -2,43 +2,44 @@
 
 /**
  * @file tests/helpers/usb-scene.js
- * @description What the tests of `bin/restore-usb-controller.sh` share:
- *   one call, `runRestore`, that runs the script in a sandbox
- *   (`tests/helpers/sandbox.js`) against a made-up kernel log and a
- *   made-up list of USB devices, with the kernel's lines, the devices and
- *   the script's own lines that the tests name.
+ * @description What the tests of `bin/restore-usb-controller.sh` share.
+ *   Two test files use it: `tests/restore-usb-controller.test.js` and
+ *   `tests/restore-usb-controller-wait.test.js`. Its one call,
+ *   `runRestore`, runs the script in a sandbox
+ *   (`tests/helpers/sandbox.js`). There the script reads a made-up kernel
+ *   log and a made-up list of USB devices. Its constants hold the
+ *   kernel's lines, the devices and the script's own lines.
  *
  *   The reset is two writes made with `sudo`, which cut off every USB
- *   device, so no test makes them: a stand-in records what `sudo` was
- *   asked to write and writes nothing, and the kernel log is a fixture
- *   the test gives.
+ *   device. So no test makes them. A stand-in records what `sudo` was
+ *   asked to write, and writes nothing. The kernel log is a fixture the
+ *   test gives.
  *
- *   After a reset the system finds the devices one after another over
- *   several seconds, and the script waits until their list has stopped
- *   changing. A test cannot have the laptop's own devices come and go,
- *   so every test that reaches the list gives the script a made-up one
- *   (`usb`). `runRestore` then reads the script in with `source`, points
- *   its two paths for the controller and for the list of devices at
- *   folders inside the sandbox, and calls its `main`, as the script's own
- *   last lines do. The stand-ins for `sudo` and `sleep` change the list
- *   second by second, as `tests/stand-ins/commands.sh` describes, and no
- *   test waits a real second. Without a made-up list, `runRestore` runs
- *   the script's file itself, which suits a test whose run never reaches
- *   the list, so no test reads the laptop's own devices.
+ *   After a reset, the system finds the devices one after another over
+ *   several seconds. The script waits until their list has stopped
+ *   changing. A test cannot have the laptop's own devices come and go.
+ *   So every test that reaches the list gives the script a made-up one
+ *   (`usb`). `runRestore` then runs the script through a short script of
+ *   its own. That one reads the script in with `source`. It points the
+ *   script's paths for the controller and its devices into the sandbox.
+ *   Then it calls the script's `main`, as the script's own last lines do.
+ *
+ *   The stand-ins for `sudo` and `sleep` then change the list second by
+ *   second. `tests/stand-ins/commands.sh` describes how. The stand-in for
+ *   `sleep` returns at once, so no test waits a real second. Without a
+ *   made-up list, `runRestore` runs the script's file itself. That suits
+ *   a test whose run never reaches the list. So no test reads the
+ *   laptop's own devices.
  *
  *   The controller can fail again within seconds of a reset, while the
- *   script is still waiting. So the stand-ins also let the kernel log
- *   grow after the reset: the write that resets the controller adds the
- *   line of its start, and a test can name more lines for any second
- *   (`kernelAfter`), and seconds for the wait for the device manager to
- *   take (`settleSeconds`).
+ *   script waits. So the stand-ins also let the kernel log grow after the
+ *   reset. The write that resets the controller adds the line of its
+ *   start. A test can name more lines for any second (`kernelAfter`). It
+ *   can also give the seconds that the wait for the device manager takes
+ *   (`settleSeconds`).
  *
- *   In every sandbox the clock reads 2026-03-14 13:05, which names the
+ *   In every sandbox the clock reads 2026-03-14 13:05. That time names the
  *   file the script saves the controller's state in.
- *
- *   It is a file of its own because two test files use it:
- *   `tests/restore-usb-controller.test.js` and
- *   `tests/restore-usb-controller-wait.test.js`.
  */
 
 const fs = require("node:fs");
@@ -107,16 +108,16 @@ const WRITES = [
 ];
 
 /**
- * A read of this boot's kernel log. After the reset the script makes two:
- * for the kernel's last line about the controller, then for a blocked
- * memory access since the controller started.
+ * A read of this boot's kernel log. The script makes two after the reset.
+ * The first is for the kernel's last line about the controller. The
+ * second looks for a blocked memory access since the controller started.
  */
 const LAST_WORD = "journalctl -k -b -o cat --no-pager";
 
 /** The wait for the device manager, which follows the wait for devices. */
 const SETTLE = "udevadm settle --timeout=15";
 
-/** The whole reset: the two writes, then the wait for the device manager. */
+/** The whole reset: both writes, then the wait for the device manager. */
 const RESET = [...WRITES, SETTLE];
 
 /** The saved state's path below the home folder, at the sandbox's time. */
@@ -130,11 +131,18 @@ const WAITING = "Waiting up to 30 seconds for the USB devices to come back.\n";
 const SLOWER =
   "A device missing from this list may be slower to come back. Run this with --check to list them again.\n";
 
-/** What the script prints, on standard error, when the kernel log says the controller failed again or the devices are gone again. */
+/**
+ * What the script prints, on standard error, when the controller failed
+ * again. The kernel log says so, or the devices are gone again.
+ */
 const FAILED_AGAIN =
   "The controller failed again after the reset, so USB is down. Run this again to reset it once more, or restart the laptop.\n";
 
-/** What it prints, on standard error, when the kernel log shows a blocked memory access since the controller started. */
+/**
+ * What the script prints, on standard error, when the controller's memory
+ * access was blocked. The kernel log shows such a block since the
+ * controller started.
+ */
 const BLOCKED_AGAIN =
   "The controller failed again after the reset: the kernel log shows a memory access by it that was blocked. Its devices have stopped or soon will. Run this with --check in a minute. If it then says the controller can be restored, run this again. If not, restart the laptop.\n";
 
@@ -179,9 +187,10 @@ const ALL = [BLUETOOTH, HUB, YETI, FAST_HUB];
  * @typedef {object} Usb
  * @property {UsbDevice[]} before  The devices the system has on the
  *   controller until the reset.
- * @property {Object<number, UsbDevice[]>} [after]  The devices it has
- *   from each given second after the reset on, until the next given
- *   second. With none given, the list stays as it was before the reset.
+ * @property {Object<number, UsbDevice[]>} [after]  How the list changes
+ *   after the reset. Each key is a second after the reset. Its devices
+ *   make up the list from that second until the next given one. Until the
+ *   first given second, the list stays as it was before the reset.
  */
 
 /**
@@ -200,13 +209,14 @@ function listed(devices) {
 }
 
 /**
- * Writes one folder of devices, in the form the system lists them: a
- * folder per device, named for its port, that holds its IDs and its
- * name. Beside the devices it writes what the system also lists there
- * and the script leaves out: the controller's own two hubs, `usb1` and
- * `usb2`, an interface of each hub and device, such as `1-0:1.0` and
- * `1-6:1.0`, and a second controller's hub, `usb3`, with a device on
- * it, `3-1`.
+ * Writes one folder of devices, in the form the system lists them. Each
+ * device gets a folder named for its port, with its IDs and its name.
+ *
+ * The folder also holds what the system lists there, besides the devices
+ * the script lists. The script must leave these out. They are the
+ * controller's own two hubs, `usb1` and `usb2`. Each hub and device also
+ * has an interface, such as `1-0:1.0` and `1-6:1.0`. And a second
+ * controller's hub, `usb3`, has a device on it, `3-1`.
  * @param {string} folder  The folder to make.
  * @param {UsbDevice[]} devices  The devices to put in it.
  */
@@ -232,13 +242,13 @@ function writeDevices(folder, devices) {
 }
 
 /**
- * Writes a made-up controller and list of USB devices into a sandbox,
- * with a script that runs `bin/restore-usb-controller.sh` on them.
- * @param {import("./helpers/sandbox").Sandbox} sandbox  The sandbox.
+ * Writes a made-up controller and list of USB devices into a sandbox. It
+ * also writes a script that runs `bin/restore-usb-controller.sh` on them.
+ * @param {import("./sandbox").Sandbox} sandbox  The sandbox.
  * @param {Usb} usb  The list, and how it changes after the reset.
  * @returns {string}  The path of the script to run in place of
- *   `bin/restore-usb-controller.sh`. It reads that script in, points its
- *   paths at the made-up folders, and calls its `main` with the
+ *   `bin/restore-usb-controller.sh`. It reads that script in, and points
+ *   its paths at the made-up folders. Then it calls its `main` with the
  *   arguments it was given.
  */
 function writeUsb(sandbox, usb) {
@@ -287,8 +297,8 @@ function writeUsb(sandbox, usb) {
  * @param {string[]} [setup.kernel]  This boot's kernel log, a line each.
  *   Empty when left out.
  * @param {Object<number, string[]>} [setup.kernelAfter]  The lines the
- *   kernel logs at each given second after the reset, besides the line
- *   of the controller's start, which the reset itself adds.
+ *   kernel logs at each given second after the reset. The reset itself
+ *   adds the line of the controller's start.
  * @param {number} [setup.settleSeconds]  The seconds that the wait for
  *   the device manager takes. None when left out.
  * @param {string} [setup.input]  What is typed at the script's question.
@@ -298,8 +308,8 @@ function writeUsb(sandbox, usb) {
  * @param {Object<string, string>} [setup.env]  Variables to add to the
  *   run's environment.
  * @param {Usb} [setup.usb]  A made-up list of USB devices for the script
- *   to read. When left out, the script's file itself is run, which
- *   suits a test whose run never reaches the list.
+ *   to read. When left out, the script's file itself is run. That suits a
+ *   test whose run never reaches the list.
  * @returns {RestoreRun}
  */
 function runRestore(setup = {}) {

@@ -1,9 +1,10 @@
 # Settings for ShellCheck, the lint tool for this project's shell scripts.
 #
 # bin/fix-audio.sh and bin/diagnose-fans.sh read parts of themselves in
-# from lib/ when they run. The first setting lets ShellCheck open a file
-# that a script reads in with "source", and the second has it look for
-# that file from the folder of the script it is checking. ShellCheck then
-# counts a constant that the script declares and a part uses as used.
+# from lib/ when they run. ShellCheck has to follow a script into those
+# parts. Otherwise it says it cannot follow them. It also reports the
+# constants that only a part uses as unused. The first setting lets
+# ShellCheck open a file that a script reads in with "source". The second
+# has it look for that file from the script's own folder.
 external-sources=true
 source-path=SCRIPTDIR

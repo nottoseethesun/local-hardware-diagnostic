@@ -2,28 +2,33 @@
 #
 # diagnose-fans-read.sh
 #
-# The part of bin/diagnose-fans.sh that reads, once, what decides how
-# much heat the laptop makes and how well it loses it: the power profile
-# and the processor's settings, the graphics mode and the NVIDIA card,
-# the screens, the lid and the charger, and the programs writing to the
-# system log.
+# This file is a part of bin/diagnose-fans.sh, which says why the
+# laptop's fans run. This part reads, once, what decides how hot the
+# laptop gets. Its functions run after the watch, so that their own work
+# is not measured.
+#
+# It reads the power profile and the processor's settings. It reads the
+# graphics mode and the NVIDIA card's state. When the card is awake, it
+# asks the card's tool what the card is doing. It reads the screens, the
+# lid, the charger and the battery. It also counts the lines each program
+# wrote to the system log.
 #
 # bin/diagnose-fans.sh reads this file in when it runs. The file only
 # declares functions, so running it by itself does nothing. Its functions
-# use that script's constants, its paths PROC_ROOT and SYS_ROOT, and its
-# functions bounded, note_if_stopped and first_line, so they work only
-# when that script has read them in.
+# use that script's constants and its paths PROC_ROOT and SYS_ROOT. They
+# also use its functions bounded, note_if_stopped and first_line. So they
+# work only when that script has read them in.
 
 # Prints, as facts, the settings that decide how fast the processor may
-# run, each "-" or "unknown" when the system does not show it:
+# run. It asks System76's power tool for the profile, and sets nothing.
+# When that tool is missing or gives no profile, it reads the firmware's.
+# A setting the system does not show is "-" or "unknown".
 #   profile    the power profile, such as Balanced
-#   turbo      "on" when the processor may speed up past its base speed
-#              in bursts, or "off"
+#   turbo      "on" when the processor may run past its base speed in
+#              bursts, or "off"
 #   max_perf   the top speed allowed, as a percent of the top speed
 #   epp        the processor's own setting for speed against power
 #   top_speed  the processor's top speed, in MHz
-# It asks System76's power tool only for the profile, with no setting,
-# and falls back on the firmware's profile when that tool is missing.
 power_facts() {
   local cpu="${SYS_ROOT}/devices/system/cpu" text status profile="" value turbo=unknown top
   if command -v system76-power > /dev/null; then
@@ -51,14 +56,14 @@ power_facts() {
   printf 'top_speed\t%s\n' "${top:--}"
 }
 
-# Prints, as facts, the graphics mode and the NVIDIA card's state:
+# Prints, as facts, the graphics mode and the NVIDIA card's state. A card
+# that is asleep is left asleep. Asking it anything would wake it, so
+# nvidia-smi is not run.
 #   graphics_mode  as System76's power tool gives it, such as "nvidia" or
 #                  "hybrid", or "unknown"
-#   gpu            "none" when there is no NVIDIA card; "asleep"; or
-#                  "awake" and what nvidia_facts adds, or "awake" and
-#                  "no-tool" when nvidia-smi is not installed
-# A card that is asleep is left asleep: nvidia-smi is not run, since
-# asking the card anything wakes it.
+#   gpu            "none" when there is no NVIDIA card, or "asleep". Or
+#                  "awake" and what nvidia_facts adds. Or "awake" and
+#                  "no-tool" when nvidia-smi is not installed.
 graphics_facts() {
   local text status mode=unknown dev vendor class state
   if command -v system76-power > /dev/null; then
@@ -88,19 +93,21 @@ graphics_facts() {
 }
 
 # Prints, as facts, what nvidia-smi, the NVIDIA card's tool, says of the
-# card:
-#   gpu       "awake", its name, its performance state (P0 is the
-#             fastest), its power draw in watts, as it is and as a whole
-#             number, how busy it is in percent, its clock and top clock
-#             in MHz, and its temperature in °C, each "-" when unknown;
-#             or "awake" alone when the tool gives no answer
-#   gpu_user  a program using the card: its average share of the card
-#             over GPU_SAMPLES seconds, in percent, its name, and
-#             "computing" or "graphics". Busiest first, and only those
-#             with a share of 1% or more. Some programs, such as browsers
-#             built on Chromium, write their arguments into their name,
-#             and nvidia-smi gives that name as it is, so the name is cut
-#             at its first " -", and a folder before it is left out.
+# card. When the tool gives no answer, it prints only the gpu fact
+# "awake".
+#   gpu       "awake", the card's name, and its performance state, where
+#             P0 is the fastest. Then its power draw in watts, and that as
+#             a whole number. Then how busy it is in percent, and its
+#             clock and top clock in MHz. Last, its temperature in °C.
+#             Each is "-" when unknown, but the whole number of watts is
+#             then 0.
+#   gpu_user  a program using the card: its average share of it, in
+#             percent. The average is over GPU_SAMPLES seconds. Then its
+#             name, and "computing" or "graphics". Busiest first, and only
+#             those with a share of 1% or more. Some programs, such as
+#             browsers built on Chromium, write their arguments into their
+#             name. The card's tool gives that name as it is. So the name
+#             is cut at its first " -", and a leading folder is dropped.
 nvidia_facts() {
   local query status users
   query="$(bounded "${NVIDIA_LIMIT_SECONDS}" nvidia-smi \
@@ -152,11 +159,12 @@ nvidia_facts() {
     }' | sort -t $'\t' -k2,2nr -s
 }
 
-# Prints, as facts, each screen that is connected: "screen", its
-# connector, such as HDMI-A-1, the driver of the graphics it hangs on,
-# "built-in" or "external", and "on", "off" or "-" when the driver does
-# not say. NVIDIA's own driver reports every screen as off, even one in
-# use, so for its screens this gives "-".
+# Prints, as facts, each screen that is connected, a line each. A line
+# holds "screen" and the screen's connector, such as HDMI-A-1. Then the
+# driver of the graphics it hangs on, or "unknown". Then "built-in" or
+# "external". Last, "on" or "off", or "-" when the driver does not say.
+# NVIDIA's own driver reports every screen as off, even one in use. So
+# for its screens, this gives "-".
 screen_facts() {
   local output status name card driver where enabled state
   for output in "${SYS_ROOT}"/class/drm/card[0-9]*-*; do
@@ -182,11 +190,11 @@ screen_facts() {
 }
 
 # Prints, as facts, whether the lid is open, and the charger and the
-# battery:
+# battery. The batteries of devices, such as a wireless mouse or
+# keyboard, are left out.
 #   lid      "open" or "closed"
 #   ac       "on" when a charger is plugged in, or "off"
 #   battery  its charge in percent, and its state, such as Charging
-# The batteries of a wireless mouse or keyboard are left out.
 power_supply_facts() {
   local lid state supply type online scope capacity status
   for lid in "${PROC_ROOT}"/acpi/button/lid/*/state; do
@@ -216,13 +224,13 @@ power_supply_facts() {
   done
 }
 
-# Prints, as facts, how many lines the system log took in LOG_SINCE, and
-# which programs wrote the most:
+# Prints, as facts, how many lines the system log got since LOG_SINCE.
+# It also names the programs that wrote the most. It counts the lines but
+# keeps none, since their text can name files and people.
 #   log_total   the number of lines, or "-" when the log could not be read
 #   log_writer  the number of lines a program wrote, and the program's
-#               name, for the three that wrote the most, most first
-# It counts the lines and keeps none of them: their text can name files
-# and people.
+#               name. One comes for each of the three that wrote the most,
+#               most first.
 log_facts() {
   local counted status
   counted="$(bounded "${JOURNAL_LIMIT_SECONDS}" journalctl --since="${LOG_SINCE}" --no-pager --quiet -o short-unix 2> /dev/null |
