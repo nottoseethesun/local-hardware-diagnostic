@@ -63,10 +63,9 @@ In short: find the laptop's trouble in the table, and follow its script's link.
   - [Set Up Yeti-Boosted](#set-up-yeti-boosted)
 - [Configure](#configure)
   - [The Settings File](#the-settings-file)
-  - [Set Up the Private Folder](#set-up-the-private-folder)
   - [The First Day of the Logs](#the-first-day-of-the-logs)
+  - [Set Up the Private Folder](#set-up-the-private-folder)
   - [The Account of the Failures](#the-account-of-the-failures)
-  - [The Records of the Investigation](#the-records-of-the-investigation)
   - [Check Before a Push](#check-before-a-push)
 - [Where the Files Go](#where-the-files-go)
 - [Lint & Test](#lint--test)
@@ -492,7 +491,7 @@ The script ends with one of three exit statuses:
   - The controller failed again after the reset.
 - **2**: a wrong use. That is an unknown option, or a run with `sudo`. So is a settings file with a problem.
 
-This script is for the owner to run. Under the owner's [working rules](#the-records-of-the-investigation), Claude never resets a USB controller.
+This script is for the owner to run. Under the owner's working rules, Claude never resets a USB controller.
 
 ### Collect Files for a Support Ticket
 
@@ -523,7 +522,7 @@ The folder holds these files:
 | `pci-devices.txt` | The laptop's internal devices, and the driver each one uses |
 | `package-history.txt` | The last 100 installs and upgrades of the kernel, firmware and drivers |
 
-The script also reads two of the owner's files, in `private/`. One holds its settings, and the other the account of the failures. It runs without either, as [Configure](#configure) describes.
+The script also reads two optional files. The [settings file](#the-settings-file) can name the [first day of the logs](#the-first-day-of-the-logs). `private/ticket-account.txt` holds the owner's [account of the failures](#the-account-of-the-failures). The script runs without either.
 
 Four things to know before sending the archive:
 
@@ -532,10 +531,9 @@ Four things to know before sending the archive:
 - The files carry the computer's name. `README.txt` and `system.txt` state it, and each line of the kernel log has it. The script asks the system for the name as it runs. So no file that git tracks holds it.
 - The script takes no options, and gives its commands no time limit. So when a USB device does not answer, `lsusb -t` waits, and the script with it. Ctrl+C stops the script, and keeps the files written so far.
 
-The script exits with status 1 when it cannot finish, such as when:
+The script exits with status 2 when the [settings file](#the-settings-file) has a problem. It then collects nothing. It exits with status 1 when it cannot finish for another reason, such as when:
 
-- it cannot find the folder it is in;
-- its settings file is wrong;
+- it cannot find the folder it is in, or `lib/settings.sh`;
 - it cannot create the folder or the archive.
 
 Otherwise it exits with status 0.
@@ -691,25 +689,26 @@ In short: plug in the Yeti X, run the script once, then run `fix-audio.sh --yeti
 
 Two kinds of file fit the scripts to one computer and its owner. Both are optional, and git tracks neither:
 
-- The [settings file](#the-settings-file) gives the computer's own values, such as its USB controller's address. Three scripts read it.
+- The [settings file](#the-settings-file) gives the computer's own values, such as its USB controller's address. It can also name the first day of the logs for a ticket. Four scripts read it.
 - The [private files](#set-up-the-private-folder) hold the owner's own words, such as the account of the failures. Only `collect-usb-ticket-files.sh` reads them.
 
 On the Oryx Pro, the scripts need no settings file.
 
 ### The Settings File
 
-The scripts hold some of the Oryx Pro's own values. A settings file gives another computer's values in their place. It is `~/.config/local-hardware-diagnostic/settings.json`, outside this folder. The scripts look for it there alone. Without it, each script uses the Oryx Pro's values.
+The scripts hold some of the Oryx Pro's own values. A settings file gives another computer's values in their place. It can also name the first day of the logs for a support ticket. It is `~/.config/local-hardware-diagnostic/settings.json`, outside this folder, so git never tracks it. The scripts look for it there alone.
 
-The file holds one JSON object, with up to two settings. Either may be left out:
+The file holds one JSON object, with up to three settings. Any of them may be left out. Without one, the scripts use its default. Most defaults are the Oryx Pro's values:
 
-| Setting | What it gives | Read by | The Oryx Pro's value |
+| Setting | What it gives | Read by | Default |
 | --- | --- | --- | --- |
 | `usbController` | The PCI address of the USB controller to reset. `lspci -D` lists each controller's address | `restore-usb-controller.sh` | `0000:00:14.0` |
 | `microphone.name` | The microphone's name, for the scripts' messages | `fix-audio.sh`, `create-yeti-boosted.sh` | `Yeti X` |
 | `microphone.usbId` | Its USB ID, as `lsusb` lists it | `fix-audio.sh` | `046d:0aaf` |
 | `microphone.sourcePrefix` | How its name starts among the audio services' microphones. `pactl list short sources` lists them | `fix-audio.sh`, `create-yeti-boosted.sh` | `alsa_input.usb-Blue_Microphones_Yeti_X` |
+| `logsSince` | The [first day of the logs](#the-first-day-of-the-logs) for a ticket, as year, month and day | `collect-usb-ticket-files.sh` | 30 days before the run |
 
-`microphone` needs all three of its keys. Yeti-Boosted keeps its own name, whichever microphone it carries. `settings/example.json` holds the Oryx Pro's values:
+`microphone` needs all three of its keys. Yeti-Boosted keeps its own name, whichever microphone it carries. `settings/example.json` holds the Oryx Pro's values. It leaves out `logsSince`, whose day depends on the failures:
 
 ```json
 {
@@ -741,45 +740,41 @@ Then the script stops with exit status 2, and changes nothing. A missing or old 
 
 In short: copy the example, change its values, and run `npm ci` once.
 
+### The First Day of the Logs
+
+The system log can reach back for weeks. A ticket needs the stretch that holds the failures. It also needs some normal running before them, to compare against. `logsSince`, in the [settings file](#the-settings-file), names the first day of that stretch. `collect-usb-ticket-files.sh` reads it:
+
+```json
+{
+  "logsSince": "2026-01-15"
+}
+```
+
+In a file with other settings, it goes beside them. The day is written as year, month and day. The script collects from 00:00:00 on that day, in the laptop's local time. It collects the kernel's messages, and the lid, power-button and sleep events.
+
+| The settings file | What the script does |
+| --- | --- |
+| Gives `logsSince` as a day the calendar has | Collects from that day on |
+| Does not exist, or gives no `logsSince` | Collects from 30 days before the day it runs. It prints `No logsSince setting was found in`, the file's path and the first day. The 30 is `DEFAULT_DAYS_OF_LOGS`, set at the top of the script |
+| Gives a `logsSince` that is not such a day, such as `2026-02-31` or `tomorrow` | Names the problem on standard error, and exits with status 2. It has then read no log and written no file |
+| Has another problem, such as a misspelled setting | The same, naming each problem |
+
+In short: name a day about a month before the first failure. Without it, the files hold the last 30 days.
+
 ### Set Up the Private Folder
 
-`collect-usb-ticket-files.sh` reads two files that the owner writes. They hold its one setting, and the owner's account of the failures. Such files belong to the owner and the laptop, so they live in `private/`. Git leaves that folder out. So nothing that git tracks names the owner or the computer. Nor does anything tracked tell when the laptop failed.
+`collect-usb-ticket-files.sh` reads one file that the owner writes: the [account of the failures](#the-account-of-the-failures). It belongs to the owner and the laptop, so it lives in `private/`, as `private/ticket-account.txt`. Git leaves that folder out. So nothing that git tracks names the owner or the computer. Nor does anything tracked tell when the laptop failed.
 
-`.gitignore`, the file in which git reads what to leave out, lists `private/`. So git neither tracks those files nor sends them to a remote, such as GitHub. `private.example/` is tracked, and holds an example of each private file a script reads.
+`.gitignore`, the file in which git reads what to leave out, lists `private/`. So git neither tracks its files nor sends them to a remote, such as GitHub. `private.example/` is tracked, and holds an example account. No other script reads `private/`.
 
-| In `private/` | What it holds | Read by |
-| --- | --- | --- |
-| `collect-usb-ticket-files.conf` | One setting, [`LOGS_SINCE`](#the-first-day-of-the-logs) | `collect-usb-ticket-files.sh` |
-| `ticket-account.txt` | The owner's [account of the failures](#the-account-of-the-failures), for the support ticket | `collect-usb-ticket-files.sh` |
-| `documentation/` | The [records of the investigation](#the-records-of-the-investigation) | No script |
-
-No other script reads `private/`.
-
-A copy of this folder that comes from a remote has no `private/`. To make one, copy the examples, then edit the copies:
+A copy of this folder that comes from a remote has no `private/`. To make one, copy the example, then edit the copy:
 
 ```bash
 cd ~/code/local-hardware-diagnostic
 cp -r private.example private
 ```
 
-`collect-usb-ticket-files.sh` looks for `private/` beside its own `bin/` folder. That holds wherever the script is run from. Without the folder, or without one of its files, the script still runs. It prints a line for each of the two files it cannot find.
-
-### The First Day of the Logs
-
-The system log can reach back for weeks. A ticket needs the stretch that holds the failures. It also needs some normal running before them, to compare against. `LOGS_SINCE`, the collect script's one setting, names the first day of that stretch. It goes on a line of its own, in `private/collect-usb-ticket-files.conf`:
-
-```ini
-LOGS_SINCE=2026-01-15
-```
-
-The day is written as year, month and day. The script collects from 00:00:00 on that day, in the laptop's local time. It collects the kernel's messages, and the lid, power-button and sleep events. In the file, a line that begins with `#` is a comment. Blank lines are skipped. When `LOGS_SINCE` appears more than once, the last one counts.
-
-| The settings file | What the script does |
-| --- | --- |
-| Gives `LOGS_SINCE` as a day the calendar has | Collects from that day on |
-| Does not exist, or gives no `LOGS_SINCE` | Collects from 30 days before the day it runs. It prints `No LOGS_SINCE setting was found in`, the file's path and the first day. The 30 is `DEFAULT_DAYS_OF_LOGS`, set at the top of the script |
-| Gives a `LOGS_SINCE` that is not such a day, such as `2026-02-31`, `tomorrow` or nothing | Prints what the file gives on standard error, and exits with status 1. It has then read no log and written no file |
-| Has a line that is not a comment, blank or `LOGS_SINCE=` | The same, naming the line and its number |
+`collect-usb-ticket-files.sh` looks for `private/` beside its own `bin/` folder. That holds wherever the script is run from. Without the folder, or without the account, the script still runs. It then says that no account could be read.
 
 ### The Account of the Failures
 
@@ -792,12 +787,6 @@ When the file is missing, empty or unreadable, three things change:
 - `README.txt` says `None was given with these files.`, under `THE ACCOUNT OF THE FAILURES`.
 - `usb-devices.txt` leaves out its sentence about `README.txt`.
 - The script prints `No account of the failures could be read from` and the file's path.
-
-### The Records of the Investigation
-
-The investigation of these faults left records, which are kept private. `private/documentation/` holds the owner's dated records. Some are hand-offs, which say what is known and what to do next. Others are reports of what was found. Each tells how things stood on its date. So a later record corrects an earlier one. They name the computer and the owner's user name, and give each failure's time. That is why they are private. No script reads them.
-
-One of them, `oryx-pro-usb-handoff.md`, holds the owner's working rules for this folder. They are in its section "Working rules".
 
 ### Check Before a Push
 
@@ -893,20 +882,17 @@ local-hardware-diagnostic/
 │   ├── fix-audio-check.sh               # The check of the microphone and its wording
 │   ├── fix-audio-usb.sh                 # The list of USB devices and the USB report
 │   ├── read-settings.js                 # Checks the settings file against its schema, with Ajv
-│   └── settings.sh                      # Reads the settings file, for three scripts
+│   └── settings.sh                      # Reads the settings file, for four scripts
 ├── node_modules/                        # The npm packages, from npm ci, which git leaves out
 ├── private/                             # One computer's private files, which git leaves out
-│   ├── collect-usb-ticket-files.conf    # The setting LOGS_SINCE
-│   ├── ticket-account.txt               # The owner's account of the failures
-│   └── documentation/                   # Dated records of the investigation
+│   └── ticket-account.txt               # The owner's account of the failures
 ├── private.example/                     # An example of each private file a script reads
-│   ├── collect-usb-ticket-files.conf
 │   └── ticket-account.txt
 ├── settings/
 │   ├── example.json                     # A settings file with the Oryx Pro's values
 │   └── schema.json                      # The JSON Schema that a settings file must meet
 └── tests/
-    ├── collect-usb-ticket-files.test.js # collect-usb-ticket-files.sh: its settings, the account, the names
+    ├── collect-usb-ticket-files.test.js # collect-usb-ticket-files.sh: logsSince, the account, the names
     ├── create-yeti-boosted.test.js      # create-yeti-boosted.sh: when it writes, and what
     ├── diagnose-fans.test.js            # diagnose-fans.sh: options, its parts, what it asks, the report
     ├── diagnose-fans-reasons.test.js    # diagnose-fans.sh: what it measured, and its reasons
@@ -975,7 +961,7 @@ The scripts follow shared conventions, so each works and reads like the others. 
 
 - **The opening comment is the help.** `--help` and `-h` print it, so the two cannot differ. It leads with what the script is for, then when to use it. Then come what it does, how to run it, its options and its exit codes.
 - **Exit status 0, 1 or 2.** 0 means the script did its work, or had none to do. 1 means it could not, and 2 means a wrong use. A wrong use is an unknown option, or a run with `sudo`. So is a settings file with a problem. Messages about a wrong use go to standard error.
-- **A value that differs between computers is a setting.** The script holds the Oryx Pro's value as its default. The [settings file](#the-settings-file) can replace it. `lib/settings.sh` reads the file, and `settings/schema.json` says what it may hold. A new setting goes into the schema, with a refusal's words in its `description`.
+- **A value that differs between computers or owners is a setting.** The script holds a default, most often the Oryx Pro's value. The [settings file](#the-settings-file) can replace it. `lib/settings.sh` reads the file, and `settings/schema.json` says what it may hold. A new setting goes into the schema, with a refusal's words in its `description`.
 - **A command that reads a USB device has a time limit.** A USB device that does not answer makes such a command wait. `diagnose-fans.sh` limits every command that asks the system something, for the same reason. `create-yeti-boosted.sh` limits its question to the audio services.
 - **Records go under `~/logs/`.** Each kind goes in its own folder, in files named for the date and time. `create-yeti-boosted.sh` keeps no record. Its one file goes where PipeWire reads its settings.
 - **`main` runs only when the script is run.** Read in with `source`, the file runs no command. A test checks this for `fix-audio.sh`, `diagnose-fans.sh` and `create-yeti-boosted.sh`. It also checks each part of the first two.
@@ -989,7 +975,7 @@ The scripts follow shared conventions, so each works and reads like the others. 
 - It writes to the home folder, not to `~/logs/`.
 - It has no `main`, so it runs when it is read in.
 
-Its tests cover how it reads its settings and the account. They also cover how it names the laptop. They do not cover what it picks out of the logs.
+Its tests cover how it reads `logsSince` and the account. They also cover how it names the laptop. They do not cover what it picks out of the logs.
 
 The form of the tests and of this README follows LP Ranger's conventions. Those are in its `CLAUDE.md` and `docs/claude/`. Tests run on Node's test runner, each file with a JSDoc header. The README leads each topic with its context, and describes the scripts as they are.
 
@@ -1009,7 +995,7 @@ The tests of `fix-audio.sh` describe the audio services twice, as two scenes. On
 
 `fix-audio.sh` looks for `lib/` beside its own `bin/` folder. Its tests run the script where it is, so it reads its real parts. Those parts only declare functions. One test runs it by a bare file name, through a link in the sandbox. Two others run a copy of its one file, in a `bin/` folder without `lib/`.
 
-`collect-usb-ticket-files.sh` looks for `private/` beside its own `bin/` folder. So its tests run a copy of it, in a `project/bin/` folder in the sandbox. A made-up `project/private/` sits beside it. So the owner's own `private/` is never read.
+`collect-usb-ticket-files.sh` looks for `private/` and `lib/` beside its own `bin/` folder. So its tests run a copy of it, in a `project/bin/` folder in the sandbox. A made-up `project/private/` sits beside it. So the owner's own `private/` is never read. `project/lib/` there is a link to the project's own `lib/`.
 
 `restore-usb-controller.sh` reads the list of USB devices from the system's own files. It keeps their paths in two variables, `pci_devices` and `usb_devices`. A test cannot make the computer's own devices come and go. So each test whose run reaches that list gives the script a made-up one. That list comes from `tests/helpers/usb-scene.js`. A small script in the sandbox reads `restore-usb-controller.sh` in with `source`. It points the two variables at made-up folders, and calls the script's `main`. The script's own last lines call `main` the same way.
 

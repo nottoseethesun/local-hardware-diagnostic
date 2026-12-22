@@ -4,8 +4,7 @@
  * @file tests/gitignore.test.js
  * @description That git keeps this project's private files off every
  *   remote. `private/` holds what belongs to one computer and its owner.
- *   It holds a script's settings, and the owner's account of the
- *   failures. It also holds the dated records of the investigation.
+ *   An example is the owner's account of the failures.
  *   `.gitignore` lists that folder. `private.example/` is tracked, and
  *   holds an example of each private file a script reads.
  *
@@ -32,9 +31,8 @@ const ROOT = path.join(__dirname, "..");
 
 /** Paths that must stay off a remote, from the project's folder. */
 const PRIVATE = [
-  "private/collect-usb-ticket-files.conf",
   "private/ticket-account.txt",
-  "private/documentation/a-record.md",
+  "private/notes/a-note.md",
   "tests/private/a-file.txt",
   ".claude/settings.local.json",
 ];
@@ -44,7 +42,6 @@ const TRACKED = [
   ".gitignore",
   "README.md",
   "bin/collect-usb-ticket-files.sh",
-  "private.example/collect-usb-ticket-files.conf",
   "private.example/ticket-account.txt",
   "tests/fixtures/pactl-cards.txt",
 ];

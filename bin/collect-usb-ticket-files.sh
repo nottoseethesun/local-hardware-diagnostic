@@ -15,22 +15,27 @@
 #
 # Then attach the .tar.xz file that it names to the support ticket.
 #
-# It reads two files that belong to the one computer and its owner. Both
-# are in this project's private/ folder, which git ignores. The folder
-# private.example/ holds an example of each:
-#   collect-usb-ticket-files.conf  The setting LOGS_SINCE, the first day
-#                                  of the logs to collect. Without it, the
-#                                  logs start 30 days before the day the
-#                                  script runs. A wrong line or day stops
-#                                  the script before it reads or writes
-#                                  anything.
-#   ticket-account.txt             The owner's account of the failures,
-#                                  which the script copies into README.txt.
-#                                  When it is missing or empty, README.txt
-#                                  says that none was given.
+# It reads two files that belong to one computer and its owner. Both are
+# optional:
+#   ~/.config/local-hardware-diagnostic/settings.json
+#       The settings file, which the README describes. Its logsSince
+#       names the first day of the logs to collect, such as 2026-01-15.
+#       Without it, the logs start 30 days before the run, and the script
+#       says so. A settings file with a problem stops the script before
+#       it collects anything. Reading the file needs Node.js 24 or later,
+#       and npm ci in the project's folder.
+#   private/ticket-account.txt
+#       The owner's account of the failures, which the script copies into
+#       README.txt. When it is missing or empty, README.txt and the script
+#       say none was given. Git ignores the private/ folder.
+#       private.example/ holds an example of the account.
 #
-# The script runs without either file, and says so for each it does not
-# find.
+# It also reads lib/settings.sh, from the lib/ folder beside its bin/
+# folder. So keep the two folders together.
+#
+# It exits 0 once it has written the archive. It exits 2 when the
+# settings file has a problem. It exits 1 when it cannot finish for
+# another reason.
 
 set -u
 
@@ -41,41 +46,12 @@ DEFAULT_DAYS_OF_LOGS=30
 # model and the firmware, which the summary names.
 DMI_FOLDER="/sys/class/dmi/id"
 
-# Prints the path of the private/ folder. It holds the files of one
-# computer and its owner. It is beside the bin/ folder that this script
-# is in.
-private_folder() {
+# Prints the path of this project's folder. That folder holds the bin/
+# folder this script is in. It also holds lib/ and private/.
+project_folder() {
   local script
   script="$(readlink -f -- "${BASH_SOURCE[0]}")" || return 1
-  printf '%s/private\n' "$(dirname -- "$(dirname -- "${script}")")"
-}
-
-# Reads the setting LOGS_SINCE from the settings file $1. Prints "=" and
-# its value. Prints nothing when the file does not exist, or does not
-# give it. The "=" tells an empty value apart from no setting. When the
-# file gives it more than once, the last one counts.
-#
-# The file may hold only comments, blank lines and that setting. Fails on
-# any other line, and names the line on standard error.
-logs_since_setting() {
-  [ -e "$1" ] || return 0
-  awk '
-    /^[ \t]*#/ { next }
-    /^[ \t\r]*$/ { next }
-    /^LOGS_SINCE=/ {
-      given = 1
-      value = substr($0, 12)
-      sub(/[ \t\r]+$/, "", value)
-      next
-    }
-    {
-      printf "%s, line %d, is not a setting this script knows: %s\n", FILENAME, NR, $0 > "/dev/stderr"
-      bad = 1
-    }
-    END {
-      if (bad) exit 1
-      if (given) print "=" value
-    }' "$1"
+  dirname -- "$(dirname -- "${script}")"
 }
 
 # Succeeds when $1 is a day the calendar has, written as YEAR-MONTH-DAY.
@@ -102,22 +78,35 @@ maker_in_a_name() {
   printf '%s' "${slug%-}"
 }
 
-if ! private="$(private_folder)"; then
+if ! project="$(project_folder)"; then
   echo "Could not find the folder this script is in." >&2
   exit 1
 fi
-settings="${private}/collect-usb-ticket-files.conf"
-account="${private}/ticket-account.txt"
+account="${project}/private/ticket-account.txt"
 
-# The first day of the logs is the day LOGS_SINCE names. Without the
-# setting, it is DEFAULT_DAYS_OF_LOGS days before today. The script stops
-# when the file is wrong, or the setting is not a day.
-given="$(logs_since_setting "${settings}")" || exit 1
+# The settings come from the settings file, through lib/settings.sh. A
+# problem there stops the script before it collects anything.
+# shellcheck source=../lib/settings.sh
+if ! source "${project}/lib/settings.sh"; then
+  echo "collect-usb-ticket-files.sh could not read lib/settings.sh, in the lib/ folder beside its bin/ folder. Nothing was collected." >&2
+  exit 1
+fi
+if ! lines="$(settings_lines "${project}/lib")"; then
+  echo "Fix the settings file, then run this again. Nothing was collected." >&2
+  exit 2
+fi
+
+# The first day of the logs is the day logsSince names. Without the
+# setting, it is DEFAULT_DAYS_OF_LOGS days before today. The schema
+# checks how the day is written. Here, the script checks that the
+# calendar has it, so 2026-02-31 stops it.
+given="$(setting "${lines}" logsSince "")"
 if [ -n "${given}" ]; then
-  first_day="${given#=}"
+  first_day="${given}"
   if ! is_a_day "${first_day}"; then
-    echo "${settings}: LOGS_SINCE must be a day written as YEAR-MONTH-DAY, such as 2026-01-15. The file gives: ${first_day:-nothing}" >&2
-    exit 1
+    echo "$(settings_file) → logsSince must be a day the calendar has, such as 2026-01-15; it is \"${first_day}\"" >&2
+    echo "Fix the settings file, then run this again. Nothing was collected." >&2
+    exit 2
   fi
 else
   first_day="$(date -d "$(date +%F) - ${DEFAULT_DAYS_OF_LOGS} days" +%F)"
@@ -150,7 +139,7 @@ fi
 
 echo "Collecting files into ${out}"
 if [ -z "${given}" ]; then
-  echo "No LOGS_SINCE setting was found in ${settings}, so the logs start ${DEFAULT_DAYS_OF_LOGS} days back, on ${since_words}."
+  echo "No logsSince setting was found in $(settings_file), so the logs start ${DEFAULT_DAYS_OF_LOGS} days back, on ${since_words}."
 fi
 if [ "${account_given}" = 0 ]; then
   echo "No account of the failures could be read from ${account}, so README.txt says that none was given."

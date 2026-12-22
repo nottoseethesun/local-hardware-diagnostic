@@ -117,7 +117,7 @@ A support ticket about the USB faults needs evidence from the laptop. The maker'
 
 It takes no options, and reads no argument: even `--help` runs a full collection.
 
-It reads two of the owner's files, in `private/`. They hold its one setting, and the account of the failures. [Configure](../README.md#configure) tells how to set them up.
+It reads two optional files. The [settings file](#the-settings-file) can name the first day of the logs, as `logsSince`. Without it, the logs start 30 days back. `private/ticket-account.txt` holds the owner's account of the failures. [Configure](../README.md#configure) tells how to set them up.
 
 It gives its commands no time limit. So when a USB device hangs, `lsusb -t` can hang the script. Ctrl+C stops it, and keeps the files written so far.
 
@@ -199,7 +199,7 @@ Each script ends with an exit status that says how it went. The four that take o
 | 1 | It could not finish, and says why |
 | 2 | A wrong use, such as an unknown option, or a run with `sudo`. A settings file with a problem is a wrong use too |
 
-`collect-usb-ticket-files.sh` ends with 0 once it has written the archive. It ends with 1 when it cannot finish.
+`collect-usb-ticket-files.sh` ends with 0 once it has written the archive. It ends with 2 when the settings file has a problem. It ends with 1 when it cannot finish for another reason.
 
 The README lists each script's own causes:
 
@@ -242,15 +242,16 @@ A command still running at its limit is stopped. [Time Limits](../README.md#time
 
 ### The Settings File
 
-The scripts hold the Oryx Pro's values by default. On another computer, a settings file gives that computer's values. It is `~/.config/local-hardware-diagnostic/settings.json`, and it is optional. Three scripts read it:
+The scripts hold the Oryx Pro's values by default. On another computer, a settings file gives that computer's values. It can also name the first day of the logs for a ticket. It is `~/.config/local-hardware-diagnostic/settings.json`, and it is optional. Four scripts read it:
 
 | Script | Settings it reads |
 | --- | --- |
 | `restore-usb-controller.sh` | `usbController`, the address of the USB controller to reset |
 | `fix-audio.sh` | `microphone`: its `name`, `usbId` and `sourcePrefix` |
 | `create-yeti-boosted.sh` | `microphone`: its `name` and `sourcePrefix` |
+| `collect-usb-ticket-files.sh` | `logsSince`, the first day of the logs, such as `2026-01-15` |
 
-To start one, copy the example, then change its values:
+To start one, copy the example, then change its values. The example leaves out `logsSince`:
 
 ```sh
 mkdir -p ~/.config/local-hardware-diagnostic
