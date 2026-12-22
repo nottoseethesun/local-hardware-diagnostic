@@ -3,19 +3,19 @@
 # settings.sh
 #
 # The part of the scripts that reads the settings file. That file holds
-# what differs from one computer to another. Examples are the main USB
-# controller's address, and the microphone to repair. The file is
-# optional. Without it, each script uses the values of the Oryx Pro it
-# was written for.
+# what differs from one computer or owner to another. Examples are the
+# main USB controller's address, and the first day of a ticket's logs.
+# The file is optional. Without it, each script uses its own defaults,
+# such as the Oryx Pro's USB controller.
 #
 # The file is JSON, at ~/.config/local-hardware-diagnostic/settings.json.
 # Node.js reads it, through lib/read-settings.js. That program checks it
 # against settings/schema.json with Ajv. So a script needs Node.js and
 # the project's npm packages only when the file exists.
 #
-# Three scripts read this file in: create-yeti-boosted.sh, fix-audio.sh
-# and restore-usb-controller.sh. It only declares functions, so running
-# it by itself does nothing.
+# Four scripts read this file in: collect-usb-ticket-files.sh,
+# create-yeti-boosted.sh, fix-audio.sh and restore-usb-controller.sh. It
+# only declares functions, so running it by itself does nothing.
 
 # Prints the settings file's path, below the home folder.
 settings_file() {

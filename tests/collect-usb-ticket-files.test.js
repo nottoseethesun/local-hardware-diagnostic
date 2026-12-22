@@ -3,19 +3,21 @@
 /**
  * @file tests/collect-usb-ticket-files.test.js
  * @description How `bin/collect-usb-ticket-files.sh` reads the two files
- *   that belong to one computer and its owner. One is its settings file.
- *   Its one setting, `LOGS_SINCE`, names the first day of the logs to
- *   collect. The other is the owner's account of the failures. The script
- *   copies it into the `README.txt` of the folder it collects. These
- *   tests cover the settings and the account. They do not cover what the
- *   script picks out of the logs.
+ *   that belong to one computer and its owner. One is the settings file.
+ *   Its `logsSince` names the first day of the logs to collect. The other
+ *   is the owner's account of the failures. The script copies it into the
+ *   `README.txt` of the folder it collects. These tests cover the setting
+ *   and the account. They do not cover what the script picks out of the
+ *   logs.
  *
- *   Both files are in the project's `private/` folder, which git ignores.
+ *   The account is in the project's `private/` folder, which git ignores.
  *   The script finds that folder beside its own `bin/` folder. So each
  *   test runs a copy of the script in a sandbox
  *   (`tests/helpers/sandbox.js`). The copy sits in a `project/bin/`
- *   folder there. The test writes its own `project/private/` beside it.
- *   So the owner's own `private/` is never read.
+ *   folder there. Beside it, `project/lib/` links to the project's own
+ *   `lib/`, whose parts read the settings file. The test writes its own
+ *   `project/private/`. The settings file goes in the sandbox's home
+ *   folder. So the owner's own files are never read.
  *
  *   Stand-ins play the commands that read the system log, the devices and
  *   the clock. The clock reads 2026-03-14 13:05 UTC. The copy reads a
@@ -30,7 +32,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { makeSandbox } = require("./helpers/sandbox");
+const { SETTINGS_FILE, makeSandbox } = require("./helpers/sandbox");
 
 /** This project's folder. */
 const ROOT = path.join(__dirname, "..");
@@ -54,6 +56,13 @@ const FIRMWARE = Object.freeze({
 /** The examples of the private files, which go to a remote. */
 const EXAMPLES = path.join(ROOT, "private.example");
 
+/** The example settings file, which holds the other scripts' settings. */
+const EXAMPLE_SETTINGS = path.join(ROOT, "settings", "example.json");
+
+/** What the script prints last when the settings file has a problem. */
+const REFUSED_END =
+  "Fix the settings file, then run this again. Nothing was collected.";
+
 /** The commands the script runs that a sandbox plays with the stand-in. */
 const STAND_INS = [
   "date",
@@ -75,6 +84,7 @@ const REAL_TOOLS = [
   "du",
   "grep",
   "mkdir",
+  "node",
   "readlink",
   "sort",
   "tail",
@@ -131,7 +141,7 @@ function eventsRead(day) {
  * @property {string} stderr  What it printed to standard error.
  * @property {string[]} calls  Every call a stand-in recorded, in order.
  * @property {string[]} saved  The files it left under its home folder.
- * @property {string} settings  The path at which it looks for its
+ * @property {string} settings  The path at which it looks for the
  *   settings file.
  * @property {string} account  The path at which it looks for the account.
  * @property {(name: string, folder?: string) => string} read  The text
@@ -142,8 +152,9 @@ function eventsRead(day) {
 /**
  * Runs a copy of `bin/collect-usb-ticket-files.sh` in a new sandbox.
  * @param {object} [setup]
- * @param {string} [setup.settings]  The text of the settings file. The
- *   file does not exist when this is left out.
+ * @param {object|string} [setup.settings]  The settings file, as
+ *   `Sandbox.writeSettings` takes it. The file does not exist when this
+ *   is left out.
  * @param {string} [setup.account]  The text of the account. The file does
  *   not exist when this is left out.
  * @param {boolean} [setup.examples]  Whether the private folder starts as
@@ -160,7 +171,6 @@ function runCollect(setup = {}) {
   });
   const project = path.join(fs.realpathSync(sandbox.dir), "project");
   const folder = path.join(project, "private");
-  const settings = path.join(folder, "collect-usb-ticket-files.conf");
   const account = path.join(folder, "ticket-account.txt");
   const firmware = path.join(project, "dmi");
   fs.mkdirSync(firmware, { recursive: true });
@@ -174,23 +184,20 @@ function runCollect(setup = {}) {
     path.join(project, COPY.slice("project/".length)),
     script.replace(DMI_LINE, `DMI_FOLDER="${firmware}"`),
   );
+  fs.symlinkSync(path.join(ROOT, "lib"), path.join(project, "lib"));
   if (setup.examples) fs.cpSync(EXAMPLES, folder, { recursive: true });
-  const given = [
-    [settings, setup.settings],
-    [account, setup.account],
-  ];
-  for (const [file, text] of given) {
-    if (text === undefined) continue;
+  if (setup.account !== undefined) {
     fs.mkdirSync(folder, { recursive: true });
-    fs.writeFileSync(file, text);
+    fs.writeFileSync(account, setup.account);
   }
+  if (setup.settings !== undefined) sandbox.writeSettings(setup.settings);
   sandbox.write("kernel.log", KERNEL);
   const result = sandbox.run(COPY);
   return {
     ...result,
     calls: sandbox.calls(),
     saved: sandbox.homeFiles(),
-    settings,
+    settings: path.join(sandbox.home, SETTINGS_FILE),
     account,
     read: (name, folder = FOLDER) =>
       fs.readFileSync(path.join(sandbox.home, folder, name), "utf8"),
@@ -199,14 +206,14 @@ function runCollect(setup = {}) {
 
 /**
  * Asserts that a run stopped at its settings file. It exited with status
- * 1 and printed one line, on standard error. It read nothing from the
- * system log, and wrote nothing.
+ * 2. On standard error, it named the problem, then what to do. It read
+ * nothing from the system log, and wrote nothing.
  * @param {CollectRun} run  The run.
- * @param {string} reason  The line expected on standard error.
+ * @param {string} problem  The problem's line, expected on standard error.
  */
-function assertRefused(run, reason) {
-  assert.equal(run.stderr, `${reason}\n`);
-  assert.equal(run.status, 1);
+function assertRefused(run, problem) {
+  assert.equal(run.stderr, `${problem}\n${REFUSED_END}\n`);
+  assert.equal(run.status, 2);
   assert.equal(run.stdout, "");
   assert.deepEqual(run.saved, []);
   assert.deepEqual(
@@ -215,10 +222,10 @@ function assertRefused(run, reason) {
   );
 }
 
-describe("collect-usb-ticket-files.sh, with the owner's private files", () => {
+describe("collect-usb-ticket-files.sh, with the owner's files", () => {
   it("copies the account, word for word, between the opening of README.txt and its list of files", () => {
     const run = runCollect({
-      settings: "LOGS_SINCE=2026-01-20\n",
+      settings: { logsSince: "2026-01-20" },
       account: ACCOUNT,
     });
     assert.equal(run.stderr, "");
@@ -241,9 +248,9 @@ describe("collect-usb-ticket-files.sh, with the owner's private files", () => {
     );
   });
 
-  it("collects the kernel's messages and the lid events from the day LOGS_SINCE names", () => {
+  it("collects the kernel's messages and the lid events from the day logsSince names", () => {
     const run = runCollect({
-      settings: "LOGS_SINCE=2026-01-20\n",
+      settings: { logsSince: "2026-01-20" },
       account: ACCOUNT,
     });
     assert.equal(run.status, 0);
@@ -257,22 +264,13 @@ describe("collect-usb-ticket-files.sh, with the owner's private files", () => {
       run.read("README.txt"),
       /^kernel-log\.txt +All kernel messages since January 20, 2026, across$/m,
     );
-    assert.doesNotMatch(run.stdout, /No LOGS_SINCE/);
+    assert.doesNotMatch(run.stdout, /No logsSince/);
   });
 
-  it("skips comments and blank lines in the settings file, and takes the last LOGS_SINCE of several", () => {
+  it("reads logsSince from a settings file that also holds the other scripts' settings", () => {
+    const others = JSON.parse(fs.readFileSync(EXAMPLE_SETTINGS, "utf8"));
     const run = runCollect({
-      settings:
-        "# A comment.\n\n  # An indented comment.\nLOGS_SINCE=2025-12-01\n  \nLOGS_SINCE=2026-01-20\n",
-    });
-    assert.equal(run.stderr, "");
-    assert.equal(run.status, 0);
-    assert.ok(run.calls.includes(kernelRead("2026-01-20")), run.calls.join());
-  });
-
-  it("reads a settings file with spaces after the day, or saved with Windows line endings", () => {
-    const run = runCollect({
-      settings: "# A comment.\r\n\r\nLOGS_SINCE=2026-01-20  \r\n",
+      settings: { ...others, logsSince: "2026-01-20" },
     });
     assert.equal(run.stderr, "");
     assert.equal(run.status, 0);
@@ -291,7 +289,7 @@ describe("collect-usb-ticket-files.sh, with the owner's private files", () => {
   });
 });
 
-describe("collect-usb-ticket-files.sh, without the owner's private files", () => {
+describe("collect-usb-ticket-files.sh, without the owner's files", () => {
   it("collects the 30 days before the run, and says that no setting names the first day", () => {
     const run = runCollect();
     assert.equal(run.stderr, "");
@@ -300,10 +298,20 @@ describe("collect-usb-ticket-files.sh, without the owner's private files", () =>
     assert.ok(run.calls.includes(eventsRead("2026-02-12")), run.calls.join());
     assert.ok(
       run.stdout.includes(
-        `No LOGS_SINCE setting was found in ${run.settings}, so the logs start 30 days back, on February 12, 2026.\n`,
+        `No logsSince setting was found in ${run.settings}, so the logs start 30 days back, on February 12, 2026.\n`,
       ),
       run.stdout,
     );
+  });
+
+  it("collects the 30 days before the run when the settings file gives no logsSince", () => {
+    const run = runCollect({
+      settings: fs.readFileSync(EXAMPLE_SETTINGS, "utf8"),
+    });
+    assert.equal(run.stderr, "");
+    assert.equal(run.status, 0);
+    assert.ok(run.calls.includes(kernelRead("2026-02-12")), run.calls.join());
+    assert.match(run.stdout, /^No logsSince setting was found in /m);
   });
 
   it("says in README.txt, and when it runs, that no account was given", () => {
@@ -361,31 +369,42 @@ describe("collect-usb-ticket-files.sh, without the owner's private files", () =>
 describe("collect-usb-ticket-files.sh, with a wrong settings file", () => {
   for (const value of [
     "tomorrow",
-    "2026-02-31",
     "01/20/2026",
     "2026-01-20 12:00",
     "",
+    20260120,
   ]) {
-    it(`stops before it reads or writes anything when LOGS_SINCE is "${value}", which is not a day`, () => {
+    it(`stops before it reads or writes anything when logsSince is ${JSON.stringify(value)}, which is not written as a day`, () => {
       const run = runCollect({
-        settings: `LOGS_SINCE=${value}\n`,
+        settings: { logsSince: value },
         account: ACCOUNT,
       });
       assertRefused(
         run,
-        `${run.settings}: LOGS_SINCE must be a day written as YEAR-MONTH-DAY, such as 2026-01-15. The file gives: ${value || "nothing"}`,
+        `${run.settings} → logsSince must be a day written as YEAR-MONTH-DAY, such as 2026-01-15; it is ${JSON.stringify(value)}`,
       );
     });
   }
 
-  it("stops before it reads or writes anything when a line is not a setting it knows, and names the line", () => {
+  it("stops before it reads or writes anything when logsSince is a day the calendar does not have", () => {
     const run = runCollect({
-      settings: "LOGS_SINCE=2026-01-20\nLOG_SINCE=2026-01-01\n",
+      settings: { logsSince: "2026-02-31" },
       account: ACCOUNT,
     });
     assertRefused(
       run,
-      `${run.settings}, line 2, is not a setting this script knows: LOG_SINCE=2026-01-01`,
+      `${run.settings} → logsSince must be a day the calendar has, such as 2026-01-15; it is "2026-02-31"`,
+    );
+  });
+
+  it("stops before it reads or writes anything when a setting's name is misspelled, and names it", () => {
+    const run = runCollect({
+      settings: { logSince: "2026-01-20" },
+      account: ACCOUNT,
+    });
+    assertRefused(
+      run,
+      `${run.settings} → logSince is not a setting these scripts read`,
     );
   });
 });
