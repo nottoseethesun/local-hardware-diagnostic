@@ -2,7 +2,7 @@
   "name": "local-hardware-diagnostic",
   "private": true,
   "description": "Tools for diagnosing hardware issues on Intel-based Ubuntu laptops.",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "engines": {
     "node": ">=24.0.0"
   },

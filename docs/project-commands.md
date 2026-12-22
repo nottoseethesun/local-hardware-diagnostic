@@ -183,6 +183,8 @@ Node's test runner can also run a part of the tests:
 
 Before a push, run `npm run check`.
 
+GitHub runs `npm run check` too, on each pull request to `main` and each push to `main`. It runs it on Node.js 24 and 26, as the checks `Check (Node 24)` and `Check (Node 26)`. `.github/workflows/ci.yml` sets this up.
+
 ---
 
 ## Command Notes
@@ -265,6 +267,7 @@ A settings file needs Node.js 24 or later, and `npm ci` in the project's folder.
 ## See Also
 
 - [`README.md`](../README.md): what each tool is for, and how it works.
+- [`README.md`, Disclaimer](../README.md#disclaimer): what the scripts can do to a computer.
 - [`README.md`, Install](../README.md#install): the packages and tools to install first.
 - [`README.md`, Configure](../README.md#configure): the settings file, and the private files the collect script reads.
 - [`README.md`, Lint & Test](../README.md#lint--test): what the tests check.
