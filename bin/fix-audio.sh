@@ -2,129 +2,182 @@
 #
 # fix-audio.sh
 #
-# Gets the Yeti X microphone working again after it goes silent, and
-# keeps a record of what the system looked like when it did.
+# Gets the Yeti X microphone working again after it goes silent. It also
+# keeps a log of what the system looked like at the time.
 #
 # WHEN TO USE IT
 #
-# The Yeti X sometimes goes silent while Settings still lists it. Apps
-# use it through "Yeti-Boosted", the louder copy of the Yeti that is the
-# default microphone. Run this when Yeti-Boosted has gone silent.
+# The Yeti X is a USB microphone. At times it goes silent while Settings
+# still lists it. Run this script when that happens.
+#
+# Some set-ups add Yeti-Boosted, a louder copy of the Yeti X. There, apps
+# use Yeti-Boosted as the default microphone. On such a set-up, run the
+# script with --yeti-boosted. Without that option, the script does not
+# need Yeti-Boosted. The script create-yeti-boosted.sh, in the same
+# folder, sets Yeti-Boosted up.
 #
 # WHAT IT DOES
 #
 # 1. It saves a log in ~/logs/audio/, named for the local date and time
-#    at which it started. The log holds the kernel's and the audio
-#    services' messages from the last three hours, the USB devices, the
-#    audio devices and how they connect, the programs using audio, and
-#    the microphone levels.
+#    it started. The log holds:
+#    - the kernel's and the audio services' messages of the last three
+#      hours
+#    - the USB devices
+#    - the audio devices and how they connect
+#    - the programs using audio
+#    - the microphone levels
 # 2. It restarts the audio services:
 #      systemctl --user restart wireplumber pipewire pipewire-pulse
-# 3. It waits up to 15 seconds for the microphones to come back, then
-#    checks Yeti-Boosted. The Yeti X itself must be feeding it, and it
-#    must pick up sound. If so, the script makes Yeti-Boosted the default
-#    microphone. If not, it says what is wrong. When the Yeti X gives no
-#    microphone or no sound, it also says what the kernel log shows about
-#    USB, the likely cause.
-# 4. It lists the apps to close completely and open again. An app that
-#    was connected to the audio services before the restart has lost
-#    every microphone until then.
+# 3. It asks for the microphones up to 15 times, a second apart, until
+#    they are back. Then it checks that the Yeti X picks up sound. If so,
+#    the script makes the Yeti X the default microphone. If not, it says
+#    what is wrong. A USB fault can make the Yeti X give no microphone,
+#    or no sound. For those two faults, it also says what the kernel log
+#    shows about USB.
+# 4. It lists the apps to close completely and open again. These are the
+#    apps that were connected to the audio services before the restart.
+#    Each has lost every microphone until it is opened again.
 #
-# Yeti-Boosted keeps giving sound when the Yeti X is gone, because the
-# audio services then feed it from another microphone, such as the
-# webcam's. So sound alone does not show that the Yeti X works, and step
-# 3 checks what feeds Yeti-Boosted.
+# With --yeti-boosted, step 3 checks Yeti-Boosted instead. The Yeti X
+# alone must feed it, and Yeti-Boosted must pick up sound. If so, the
+# script makes Yeti-Boosted the default microphone.
 #
-# To measure levels, the script listens to Yeti-Boosted and to the Yeti X
-# for 2 seconds each, before the restart and after it. It keeps the
-# levels and nothing it hears.
+# Sound from Yeti-Boosted does not prove that the Yeti X works. When the
+# Yeti X is gone, the audio services switch Yeti-Boosted to another
+# microphone. It may be the webcam's, and they give no sign of the
+# switch. So that check covers what feeds Yeti-Boosted, not only its
+# sound.
 #
-# Every command that reads the logs or the devices has a time limit, so a
-# stuck USB device cannot hold up the repair. The log names each command
-# that was cut off.
-#
-# The script needs no password and must not be run with sudo. It resets
+# The script needs no password, and refuses to run with sudo. It resets
 # no USB device. Bringing back a failed USB controller is the job of
 # restore-usb-controller.sh, in the same folder.
+#
+# A stuck USB device can leave a command waiting with no end. So every
+# command that reads the logs or the devices has a time limit. When the
+# limit cuts off a command the log shows, the log says so.
+#
+# The script measures the Yeti X's level. With --yeti-boosted, it
+# measures Yeti-Boosted's too. It listens to each for 2 seconds, before the
+# restart and again after it. It keeps the levels, and nothing of the
+# sound itself.
+#
+# In short: run it when the Yeti X goes silent. Then reopen the apps it
+# lists. Add --yeti-boosted on a set-up with Yeti-Boosted. When the
+# script cannot fix the fault, it says what it found. The log keeps the
+# details.
 #
 # HOW TO RUN IT
 #
 #   bash ~/code/local-hardware-diagnostic/bin/fix-audio.sh
 #
-# The script reads its two other parts, fix-audio-check.sh and
-# fix-audio-usb.sh, from the lib/ folder beside the bin/ folder it is in,
-# so the two folders must stay together.
+# The script has three other parts: fix-audio-check.sh, fix-audio-usb.sh
+# and settings.sh. It reads them from the lib/ folder beside its own bin/
+# folder. So keep the two folders together.
+#
+# To repair another USB microphone, name it in the settings file, as the
+# README tells. That file is
+# ~/.config/local-hardware-diagnostic/settings.json. Its "microphone"
+# then replaces the Yeti X in everything above.
 #
 # Options:
-#   --log-only  Save the log and say what it shows. Restart nothing and
-#               change no setting.
-#   -h, --help  Show this text.
+#   --yeti-boosted  Check Yeti-Boosted, and make it the default
+#                   microphone. Without this option, the Yeti X itself
+#                   is checked and made the default.
+#   --log-only      Save the log and say what it shows. Restart nothing
+#                   and change no setting.
+#   -h, --help      Show this text.
 #
 # Exit codes:
-#   0  Yeti-Boosted picks up sound from the Yeti X and is the default
-#      microphone, or --log-only or --help ran.
-#   1  The script's other parts could not be read, the log could not be
-#      saved, the restart failed, or Yeti-Boosted still does not work.
-#   2  An unknown option, or it was run with sudo.
+#   0  The restart worked, and the microphone checked picks up sound. It
+#      is now the default microphone. Or --log-only saved the log, or
+#      --help ran.
+#   1  The restart failed, or the microphone checked still does not
+#      work. Or it could not be made the default microphone. Or the
+#      script could not read its other parts or save the log.
+#   2  An unknown option or argument, or it was run with sudo. Or the
+#      settings file has a problem.
 
 set -u
 
-# The audio services, as the restart names them.
+# The audio services, as systemctl and journalctl name them.
 readonly SERVICES=(wireplumber pipewire pipewire-pulse)
 
-# Yeti-Boosted as the audio services name it: the microphone that apps
-# use, and the stream through which it listens to the Yeti X. Both names
-# are set in ~/.config/pipewire/pipewire.conf.d/yeti-boosted.conf.
+# Yeti-Boosted's two names in the audio services. The first is the
+# microphone that apps use. The second is the stream through which
+# Yeti-Boosted listens to the Yeti X. Both are set in
+# ~/.config/pipewire/pipewire.conf.d/yeti-boosted.conf.
 readonly BOOSTED_SOURCE="yeti_boosted"
 readonly BOOSTED_CAPTURE="yeti_boosted_capture"
 
-# How the name of the Yeti X's own microphone starts, and its USB ID.
-readonly YETI_SOURCE_PREFIX="alsa_input.usb-Blue_Microphones_Yeti_X"
-readonly YETI_USB_ID="046d:0aaf"
+# 1 when the script checks Yeti-Boosted, for the option --yeti-boosted.
+# It is 0 when the script checks the Yeti X itself. Only main changes it,
+# and the function checking_boosted reads it.
+with_boosted=0
 
-# The command that prints kernel messages. It asks for them by where they
-# come from, since "journalctl -k" stops at the laptop's last restart.
+# The microphone the script repairs. YETI_NAME is the name its words
+# use. YETI_SOURCE_PREFIX is how its name starts in the audio services.
+# YETI_USB_ID is its USB ID. All three are the Yeti X's. The settings
+# file's microphone replaces them, when the file has one. Only main
+# changes them.
+YETI_NAME="Yeti X"
+YETI_SOURCE_PREFIX="alsa_input.usb-Blue_Microphones_Yeti_X"
+YETI_USB_ID="046d:0aaf"
+
+# The command that prints the kernel's messages. It selects them by where
+# they come from, not with "journalctl -k". That would show only the
+# messages since the laptop last started.
 readonly KERNEL_LOG=(journalctl _TRANSPORT=kernel -o short-iso --no-pager)
 
-# How far back the saved messages and the count of USB errors reach, as
-# journalctl reads it and as the script's own messages say it.
+# How far back the log's first set of messages and the USB report reach.
+# The first form is for journalctl, the second for the script's own words.
 readonly LOG_SINCE="3 hours ago"
 readonly LOG_SINCE_WORDS="the last three hours"
 
-# Time limits, in seconds: on a command that reads the system log, on any
-# other command that reads the devices or the audio services, and on the
-# restart of the audio services.
+# Time limits, in seconds. The first is for a command that reads the
+# system log. The second is for the commands that ask the devices or the
+# audio services. The third is for the restart of the audio services.
 readonly JOURNAL_LIMIT_SECONDS=20
 readonly QUERY_LIMIT_SECONDS=5
 readonly RESTART_LIMIT_SECONDS=120
 
-# Seconds for one listen to a microphone, and the number of checks, one
-# second apart, for the restarted audio services to list the microphones.
+# How many seconds each listen to a microphone lasts. Then how many
+# times, one second apart, to check for the microphones after the
+# restart.
 readonly LISTEN_SECONDS=2
 readonly SETTLE_SECONDS=15
 
-# Programs that are part of the desktop, of the audio services or of this
-# script. They find the audio services again by themselves after a
-# restart, so they are not apps to close and open again.
+# Programs left out of the list of apps to close and open again. The
+# audio services are among them, since the script restarts them. So are
+# the desktop's programs named here, which find the audio services again
+# by themselves. So are the audio services' command-line tools, such as
+# pactl. The script's own pactl shows up in the list of clients it reads.
 readonly DESKTOP_PARTS='^(gnome-shell|gsd-.*|gnome-settings-daemon|xdg-desktop-portal.*|evolution-alarm-notify|wireplumber|pipewire|pipewire-pulse|pactl|pacat|parec|pw-.*|wpctl)$'
 
-# Prints this file's opening comment, which is its help: each line from
-# the third up to the first that is not a comment, without the "# ".
+# Prints the help, which is this file's opening comment. It prints the
+# lines from the third up to the first non-comment line. It drops the
+# leading "#" and the space after it.
 usage() {
   awk 'NR > 2 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
 }
 
-# Runs a command under a time limit of $1 seconds, so that one waiting on
-# a stuck USB device cannot hold up the repair. A command that ignores
-# the first signal to stop gets one it cannot ignore 2 seconds later.
+# Succeeds when the script checks Yeti-Boosted, for --yeti-boosted. The
+# part in lib/fix-audio-check.sh asks this too.
+checking_boosted() {
+  [ "${with_boosted}" = 1 ]
+}
+
+# Runs a command under a time limit of $1 seconds. A command waiting on a
+# stuck USB device then cannot hold up the repair. A command that ignores
+# the signal to stop is killed 2 seconds later. Its status is then 124,
+# or 137 when it had to be killed.
 bounded() {
   local seconds="$1"
   shift
   timeout --kill-after=2 "${seconds}" "$@"
 }
 
-# Prints a command as it would be typed, with quotes around each word
-# that holds a space.
+# Prints a command as it would be typed. Each word that holds a space
+# gets double quotes around it.
 typed() {
   local word text=""
   for word in "$@"; do
@@ -136,8 +189,9 @@ typed() {
   printf '%s' "${text# }"
 }
 
-# Runs a command under a time limit of $1 seconds. When the limit cuts
-# the command off, a note takes the place of the rest of its output.
+# Runs a command under a time limit of $1 seconds, as bounded does. When
+# the limit cuts the command off, it prints a note that names it. It
+# returns the exit status that bounded gave.
 limited() {
   local seconds="$1" status
   shift
@@ -154,8 +208,10 @@ heading() {
   printf '\n===== %s =====\n' "$1"
 }
 
-# Prints one command and what it prints, under a time limit of $1
-# seconds: the form in which the log holds each command's output.
+# Prints one command and its output, the form in which the log holds most
+# commands. It runs the command under a time limit of $1 seconds. The
+# output includes the command's errors. A note says when the command
+# failed or was cut off.
 logged() {
   local seconds="$1" status
   shift
@@ -167,8 +223,8 @@ logged() {
   fi
 }
 
-# Prints, for the log, the kernel's and the audio services' messages
-# since $1, a time in a form journalctl reads.
+# Prints, for the log, the kernel's and the audio services' messages. They
+# start at $1, a time in a form journalctl reads.
 logged_messages() {
   local service units=()
   for service in "${SERVICES[@]}"; do
@@ -178,10 +234,12 @@ logged_messages() {
   logged "${JOURNAL_LIMIT_SECONDS}" journalctl --user "${units[@]}" --since "$1" -o short-iso --no-pager
 }
 
-# Prints "program<TAB>name" for each entry in one of the audio services'
-# lists: "clients" for every program connected to them, "source-outputs"
-# for every stream that has a microphone open. Fails when the audio
-# services give no answer.
+# Prints the programs in one of the audio services' lists, named by $1.
+# The "clients" list holds every program connected to them. The
+# "source-outputs" list holds every stream that has a microphone open.
+# Each entry that names its program gives a line "program<TAB>name". The
+# name is the one the program gave the audio services. Fails when the
+# audio services give no answer.
 programs_in() {
   local listing
   listing="$(bounded "${QUERY_LIMIT_SECONDS}" pactl list "$1" 2> /dev/null)" || return 1
@@ -194,9 +252,11 @@ programs_in() {
     END { flush() }'
 }
 
-# Prints the apps among the connected programs, one a line, each with its
-# names and a note when it had a microphone open. $1 is programs_in's
-# list of clients, $2 its list of source-outputs.
+# Prints the apps for step 4, one a line. They are the programs in the
+# list of clients $1, apart from DESKTOP_PARTS. Each line gives the
+# program and its names in that list. An app in the list of
+# source-outputs $2 had a microphone open. Its line says so. Both lists
+# are as programs_in prints them.
 app_lines() {
   printf '%s\n' "$1" | RECORDING="$2" awk -F '\t' -v skip="${DESKTOP_PARTS}" '
     BEGIN {
@@ -219,10 +279,14 @@ app_lines() {
     }'
 }
 
-# Says what is wrong when Yeti-Boosted does not work. When the Yeti X
-# gives no microphone or no sound, which a USB fault can cause, it adds
-# what the kernel log says about USB. $1 is the record from inspect,
-# $2 judge's word for it, $3 usb_devices' table.
+# Says what a look at the microphone found, and for some faults, what to
+# do. The look's record from inspect is $1, and judge's verdict on it
+# $2. It starts with explain's words. A USB fault can cause the verdicts
+# no-yeti and silent. For those, it adds what the kernel log says about
+# USB. The report names devices from usb_devices' table $3. If the
+# kernel log gives no answer, it says so instead. For silent, it also
+# points to the Yeti X's own mute button. For muted, not-passed and
+# misfed, it says USB is not the cause.
 report_fault() {
   local record="$1" verdict="$2" table="$3" messages
   explain "${record}" "${verdict}"
@@ -234,11 +298,11 @@ report_fault() {
         echo "The kernel log gave no answer, so this cannot say whether USB is the cause."
       fi
       if [ "${verdict}" = silent ]; then
-        echo "A Yeti X muted with its own button, its light red, is also silent."
+        echo "A ${YETI_NAME} muted with a button of its own is also silent."
       fi
       ;;
     muted)
-      echo "This is a setting, not a USB fault. To unmute it: pactl set-source-mute ${BOOSTED_SOURCE} 0"
+      echo "This is a setting, not a USB fault. To unmute it: pactl set-source-mute $(checked_source "${record}") 0"
       ;;
     not-passed)
       echo "This is not a USB fault. Yeti-Boosted's volume may be at zero: see Settings, under Sound."
@@ -249,10 +313,14 @@ report_fault() {
   esac
 }
 
-# Prints the first part of the log: the messages, the USB devices, the
-# audio devices and how they connect, and the programs using audio.
-# $1 says what the run is for, $2 is usb_devices' table, $3 and $4 are
-# programs_in's lists of clients and of source-outputs.
+# Prints the first part of the log. Its first line says when the run
+# started and what it is for, $1. The next gives the uptime and load.
+# Then come four parts:
+#   - the kernel's and the audio services' messages
+#   - the USB devices, with usb_devices' table $2
+#   - the audio devices and how they connect
+#   - the programs using audio, from programs_in's lists of clients $3
+#     and source-outputs $4
 log_start() {
   echo "fix-audio.sh, $1, started at $(date '+%F %T %Z')."
   echo "Uptime and load: $(bounded "${QUERY_LIMIT_SECONDS}" uptime)"
@@ -287,23 +355,25 @@ log_start() {
   printf '%s\n' "${4:-(none listed)}" | awk -F '\t' '{ printf "  %s  %s\n", $1, $2 }'
 }
 
-# Prints the part of the log for one look at Yeti-Boosted: the record
-# from inspect and judge's word for it. $1 is when the look was taken,
-# $2 the record, $3 the word.
+# Prints the part of the log for one look at the microphone. Its heading
+# says when the look was taken, $1. Then come inspect's record $2 and
+# judge's verdict $3.
 log_look() {
-  heading "YETI-BOOSTED AND MICROPHONE LEVELS, $1"
+  heading "MICROPHONE CHECK, $1"
   printf '%s\n' "$2"
   echo "verdict=$3"
 }
 
-# Waits for the restarted audio services to list both Yeti-Boosted and
-# the Yeti X's microphone, checking up to SETTLE_SECONDS times, one
-# second apart. They take a few seconds to set up each USB device again.
+# Waits for the restarted audio services to list the Yeti X's
+# microphone. With --yeti-boosted, it waits for Yeti-Boosted too. The
+# services take a few seconds to set up each USB device again. It checks
+# up to SETTLE_SECONDS times, one second apart. Fails when they are
+# still not listed by then.
 settle() {
   local checks=0 sources
   while [ "${checks}" -lt "${SETTLE_SECONDS}" ]; do
     sources="$(sources_now)"
-    if boosted_among "${sources}" && [ -n "$(yeti_among "${sources}")" ]; then
+    if [ -n "$(yeti_among "${sources}")" ] && { ! checking_boosted || boosted_among "${sources}"; }; then
       return 0
     fi
     sleep 1
@@ -312,19 +382,26 @@ settle() {
   return 1
 }
 
-# Makes Yeti-Boosted the default microphone and says so.
-select_boosted() {
-  if limited "${QUERY_LIMIT_SECONDS}" pactl set-default-source "${BOOSTED_SOURCE}"; then
-    echo "Yeti-Boosted is now the default microphone."
+# Makes the microphone checked the default, and says whether it could.
+# That microphone is named in inspect's record $1. Fails when it could
+# not be made the default.
+select_default() {
+  local words="Yeti-Boosted"
+  if ! checking_boosted; then
+    words="The ${YETI_NAME}"
+  fi
+  if limited "${QUERY_LIMIT_SECONDS}" pactl set-default-source "$(checked_source "$1")"; then
+    echo "${words} is now the default microphone."
   else
-    echo "Yeti-Boosted could not be made the default microphone. Choose it in Settings, under Sound."
+    echo "${words} could not be made the default microphone. Choose it in Settings, under Sound."
     return 1
   fi
 }
 
-# Restarts the audio services, then waits for the microphones to come
-# back: step 2. Fails when the restart command fails or is cut off at its
-# time limit.
+# Restarts the audio services, which is step 2. Then it waits for the
+# microphones to come back, as step 3 starts. Fails when the restart
+# command fails or is cut off at its time limit. Its status does not
+# depend on whether the microphones came back.
 restart_services() {
   local status=0
   echo "Restarting the audio services: systemctl --user restart ${SERVICES[*]}"
@@ -337,10 +414,10 @@ restart_services() {
   return "${status}"
 }
 
-# Says what the look after the restart found and, when Yeti-Boosted
-# works, makes it the default microphone: step 3. Succeeds when
-# Yeti-Boosted works and is the default microphone. $1 is the record from
-# inspect, $2 judge's word for it, $3 usb_devices' table.
+# Ends step 3: says what the look after the restart found. When the
+# microphone checked works, the function makes it the default. Succeeds
+# only when it works and is now the default. It takes inspect's record
+# $1, judge's verdict $2 and usb_devices' table $3.
 finish() {
   echo "After the restart:"
   if [ "$2" != working ]; then
@@ -348,13 +425,14 @@ finish() {
     return 1
   fi
   explain "$1" "$2"
-  select_boosted
+  select_default "$1"
 }
 
-# Prints step 4: the apps to close completely and open again. $1 and $2
-# are programs_in's lists of clients and of source-outputs, both taken
-# before the restart, and $3 is 0 when the audio services gave the list
-# of clients.
+# Prints step 4: the apps to close completely and open again. It takes
+# programs_in's lists from before the restart: the clients $1 and the
+# source-outputs $2. The status $3 is 0 when the audio services gave the
+# list of clients. Otherwise it cannot name the apps, and asks to reopen
+# each that uses a microphone.
 closing_list() {
   local apps
   if [ "$3" != 0 ]; then
@@ -372,10 +450,10 @@ closing_list() {
   printf '%s\n' "${apps}"
 }
 
-# Creates this run's log, empty, and prints its path: a file in
-# ~/logs/audio/ named for $1, the local date and time at which the run
-# started. Fails, saying why, when the folder or the file cannot be made,
-# or when a log of that name is already there.
+# Creates this run's log, empty, in ~/logs/audio/, and prints its path.
+# Its name comes from $1, the local date and time the run started.
+# Fails, saying why, when the folder or the file cannot be made. It also
+# fails when a log of that name is already there.
 new_log() {
   local stamp="${1/ /-}" folder log
   folder="${HOME}/logs/audio"
@@ -395,9 +473,11 @@ new_log() {
   printf '%s\n' "${log}"
 }
 
-# Saves the log and, unless $1 is 1 for --log-only, repairs: steps 1 to 4.
-# Each part of the output is written to the log before the next starts,
-# so the log holds the parts in the order they happened.
+# Does the work of one run, steps 1 to 4. The flag $1 is 1 for
+# --log-only. Then it only saves the log and says what it shows. Each
+# part of the output goes into the log before the next part starts. So
+# the log holds the parts in the order they happened. Fails when the log
+# cannot be made, or when step 2 or step 3 fails.
 run() {
   local log_only="$1" started log table clients clients_status=0 recording record verdict restart_status status
   local purpose="run to repair"
@@ -451,28 +531,50 @@ run() {
   return "${status}"
 }
 
-# Reads in the two parts of this script that are files of their own:
-# lib/fix-audio-check.sh, which checks Yeti-Boosted, and
-# lib/fix-audio-usb.sh, which knows about USB. The lib/ folder is the one
-# beside the bin/ folder this file is in, wherever the script is run from
-# and through whatever link. Each part only declares functions. Fails
-# when a part cannot be read.
-load_parts() {
-  local script lib
+# Prints the lib/ folder beside the bin/ folder that holds this file. It
+# finds that folder wherever the script is run from, and through any
+# link.
+parts_folder() {
+  local script
   script="$(readlink -f -- "${BASH_SOURCE[0]}")" || return 1
-  lib="${script%/*/*}/lib"
+  printf '%s\n' "${script%/*/*}/lib"
+}
+
+# Reads in the script's three other parts, which are files of their own.
+# One, lib/fix-audio-check.sh, checks the microphone. Another,
+# lib/fix-audio-usb.sh, knows about USB. The third, lib/settings.sh,
+# reads the settings file. Each only declares functions. Fails when a
+# part cannot be read.
+load_parts() {
+  local lib
+  lib="$(parts_folder)" || return 1
   # shellcheck source=../lib/fix-audio-check.sh
   source "${lib}/fix-audio-check.sh" || return 1
   # shellcheck source=../lib/fix-audio-usb.sh
   source "${lib}/fix-audio-usb.sh" || return 1
+  # shellcheck source=../lib/settings.sh
+  source "${lib}/settings.sh" || return 1
 }
 
-# Reads the options, reads in the script's other parts, then runs. This
-# is the only code that runs when the file is run; reading it in with
-# "source" runs nothing.
+# Takes the microphone from the settings file, when the file names one.
+# Fails when the settings file has a problem, which it prints on
+# standard error.
+apply_settings() {
+  local lines
+  lines="$(settings_lines "$(parts_folder)")" || return 1
+  YETI_NAME="$(setting "${lines}" microphone.name "${YETI_NAME}")"
+  YETI_SOURCE_PREFIX="$(setting "${lines}" microphone.sourcePrefix "${YETI_SOURCE_PREFIX}")"
+  YETI_USB_ID="$(setting "${lines}" microphone.usbId "${YETI_USB_ID}")"
+}
+
+# The script's entry point: the only code that runs when the file is
+# run. Reading the file in with "source" does not run it. It reads the
+# options, and sets with_boosted for --yeti-boosted. It refuses to run as
+# root. Then it reads in the other parts and the settings, and calls run.
+# So --help works even when the parts are missing.
 main() {
   local parsed log_only=0
-  if ! parsed="$(getopt --name fix-audio.sh --options h --longoptions help,log-only -- "$@")"; then
+  if ! parsed="$(getopt --name fix-audio.sh --options h --longoptions help,log-only,yeti-boosted -- "$@")"; then
     echo "Run it with --help to see its options." >&2
     return 2
   fi
@@ -484,6 +586,7 @@ main() {
         return 0
         ;;
       --log-only) log_only=1 ;;
+      --yeti-boosted) with_boosted=1 ;;
     esac
     shift
   done
@@ -501,6 +604,10 @@ main() {
     echo "fix-audio.sh could not read its other parts, which are in the lib/ folder beside its bin/ folder." >&2
     echo "Nothing was saved, restarted or changed." >&2
     return 1
+  fi
+  if ! apply_settings; then
+    echo "Fix the settings file, then run this again. Nothing was saved, restarted or changed." >&2
+    return 2
   fi
   run "${log_only}"
 }

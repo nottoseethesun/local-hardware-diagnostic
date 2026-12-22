@@ -3,19 +3,22 @@
 # fix-audio-usb.sh
 #
 # The part of bin/fix-audio.sh that knows about USB. It lists the USB
-# devices the system has, and it reads the kernel's messages for what
-# they say about USB: which controller stopped, which errors came, and
-# from which device.
+# devices the system has. It also reads the kernel's messages for what
+# they say about USB. From them it reports which controller stopped,
+# which errors came, and from which device. The script gives that report
+# for two of judge's verdicts: no-yeti and silent. A USB fault can cause
+# either.
 #
 # bin/fix-audio.sh reads this file in when it runs. The file only
 # declares functions, so running it by itself does nothing. Its functions
-# use that script's constants and its function "bounded", so they work
-# only when that script has read them in.
+# use that script's constants and its function "bounded". So they work
+# only when that script has read this file in.
 
-# Prints the USB devices the system lists, one a line: port, ID
-# (vendor:product) and name, separated by tabs. It reads the device
-# manager's records, which answer even when a device itself does not.
-# Fails when the device manager gives no answer.
+# Prints the USB devices the system lists, one a line, sorted by port.
+# Each line holds the port, the ID as vendor:product, and the name, with
+# tabs between. It reads the device manager's records, which answer even
+# when a device itself does not. Fails when the device manager gives no
+# answer.
 usb_devices() {
   local records
   records="$(bounded "${QUERY_LIMIT_SECONDS}" udevadm info --export-db 2> /dev/null)" || return 1
@@ -34,18 +37,32 @@ usb_devices() {
     }' | sort -V
 }
 
-# Reads kernel messages and prints what they say about USB: a first line
-# naming the likely fault, then each kind of error with its count and
-# times, then the count for each device. $1 is usb_devices' table, which
-# gives the devices their names and says whether the Yeti X is listed.
+# Prints a short report of what the kernel's messages say about USB. It
+# reads the messages from its input, and usb_devices' table from $1. The
+# table gives the devices' names, and shows whether the Yeti X is listed.
 #
-# A controller counts as stopped from the kernel's "Host System Error" or
-# "HC died" about it until a later "new USB bus registered", which the
-# kernel logs when the controller starts. A blocked memory access counts
-# when the device it names is a USB controller. A disconnect is listed
-# and not counted as an error, since unplugging a device logs one too.
+# The report's first line names the likely fault, the first of these it
+# finds:
+#   - a USB controller that stopped and has not started again
+#   - a Yeti X missing from a table that lists other devices
+#   - USB errors from the Yeti X
+#   - USB errors on a controller or on other devices
+#
+# With none of these, the first line says USB may not be the cause. With
+# an empty table, it says it cannot tell if the Yeti X is listed. Then
+# come the stopped controllers, and each kind of error with its count and
+# times. When a controller is still stopped, the report points to
+# restore-usb-controller.sh. Last comes the count of errors for each
+# device or port.
+#
+# The kernel's "Host System Error" or "HC died" marks a controller as
+# stopped. A later "new USB bus registered" about it marks it as started
+# again. A blocked memory access, a DMAR fault, counts only when it names
+# a USB controller. The function knows a USB controller by the xhci_hcd
+# messages about it. A disconnect is listed but not counted as an error.
+# Unplugging a device logs one too.
 usb_fault_report() {
-  USB_TABLE="$1" awk -v yeti_id="${YETI_USB_ID}" -v since="${LOG_SINCE_WORDS}" '
+  USB_TABLE="$1" awk -v yeti_id="${YETI_USB_ID}" -v mic="${YETI_NAME}" -v since="${LOG_SINCE_WORDS}" '
     function note(kind, when) {
       count[kind]++
       if (count[kind] == 1) first[kind] = when
@@ -120,11 +137,11 @@ usb_fault_report() {
       total = stopped_count + count["blocked"] + count["transfers"] + count["resets"] + count["unanswered"] + count["ports"]
 
       if (down > 0) print "Likely USB fault: a USB controller has stopped working."
-      else if (listed > 0 && yeti_port == "") print "Likely USB fault: the system does not list the Yeti X as a USB device, so it is unplugged or has dropped off USB."
-      else if (yeti_port != "" && errors[yeti_port] > 0) print "Likely USB fault: the Yeti X is giving USB errors."
+      else if (listed > 0 && yeti_port == "") print "Likely USB fault: the system does not list the " mic " as a USB device, so it is unplugged or has dropped off USB."
+      else if (yeti_port != "" && errors[yeti_port] > 0) print "Likely USB fault: the " mic " is giving USB errors."
       else if (total > 0) print "Likely USB fault: USB errors on a controller or on other devices."
       else print "The kernel logged no USB errors in " since ", so USB may not be the cause."
-      if (listed == 0) print "The device manager gave no answer, so this cannot say whether the system lists the Yeti X as a USB device."
+      if (listed == 0) print "The device manager gave no answer, so this cannot say whether the system lists the " mic " as a USB device."
       if (total == 0 && count["disconnects"] == 0) exit
 
       print "In " since " the kernel logged:"

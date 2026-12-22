@@ -3,21 +3,27 @@
 /**
  * @file tests/collect-usb-ticket-files.test.js
  * @description How `bin/collect-usb-ticket-files.sh` reads the two files
- *   that belong to one computer and its owner: its settings file, whose
- *   one setting `LOGS_SINCE` names the first day of the logs to collect,
- *   and the owner's account of the failures, which it copies into the
- *   `README.txt` of the folder it collects. Both files are in the
- *   project's `private/` folder, which git ignores, and the script finds
- *   that folder beside its own `bin/` folder. So each test runs a copy
- *   of the script, in a `project/bin/` folder inside a sandbox
- *   (`tests/helpers/sandbox.js`), with the `project/private/` that the
- *   test writes beside it, and the owner's own `private/` is never read.
- *   Stand-ins play the commands that read the system log, the devices
- *   and the clock, which reads 2026-03-14 13:05 UTC. The script still
- *   reads the model, the operating system and the kernel's options from
- *   the laptop's own files, read-only, into `system.txt`, which no test
- *   checks. These tests cover the settings and the account, and not what
- *   the script picks out of the logs.
+ *   that belong to one computer and its owner. One is its settings file.
+ *   Its one setting, `LOGS_SINCE`, names the first day of the logs to
+ *   collect. The other is the owner's account of the failures. The script
+ *   copies it into the `README.txt` of the folder it collects. These
+ *   tests cover the settings and the account. They do not cover what the
+ *   script picks out of the logs.
+ *
+ *   Both files are in the project's `private/` folder, which git ignores.
+ *   The script finds that folder beside its own `bin/` folder. So each
+ *   test runs a copy of the script in a sandbox
+ *   (`tests/helpers/sandbox.js`). The copy sits in a `project/bin/`
+ *   folder there. The test writes its own `project/private/` beside it.
+ *   So the owner's own `private/` is never read.
+ *
+ *   Stand-ins play the commands that read the system log, the devices and
+ *   the clock. The clock reads 2026-03-14 13:05 UTC. The copy reads a
+ *   made-up firmware table, which names the maker and the model. The
+ *   folder's name and the summary's heading come from it. The script
+ *   still reads some of the computer's own files. They give the operating
+ *   system and the kernel's options. The script only reads them, for
+ *   `system.txt`, whose other lines no test checks.
  */
 
 const { describe, it } = require("node:test");
@@ -34,6 +40,16 @@ const SCRIPT = path.join(ROOT, "bin", "collect-usb-ticket-files.sh");
 
 /** The script's copy in a sandbox, as a path from the sandbox folder. */
 const COPY = path.join("project", "bin", "collect-usb-ticket-files.sh");
+
+/** The script's line that names the firmware's identity table. */
+const DMI_LINE = 'DMI_FOLDER="/sys/class/dmi/id"';
+
+/** The made-up firmware table of most runs: its files and their text. */
+const FIRMWARE = Object.freeze({
+  sys_vendor: "Northwind Systems",
+  product_name: "Trailbook 14",
+  product_version: "tb14",
+});
 
 /** The examples of the private files, which go to a remote. */
 const EXAMPLES = path.join(ROOT, "private.example");
@@ -63,11 +79,12 @@ const REAL_TOOLS = [
   "sort",
   "tail",
   "tar",
+  "tr",
   "xz",
 ];
 
 /** The folder the script collects into, at the sandbox's time. */
-const FOLDER = "system76-usb-ticket-2026-03-14-1305";
+const FOLDER = "northwind-systems-usb-ticket-2026-03-14-1305";
 
 /** One kernel message, so that the collected kernel log is not empty. */
 const KERNEL =
@@ -117,8 +134,9 @@ function eventsRead(day) {
  * @property {string} settings  The path at which it looks for its
  *   settings file.
  * @property {string} account  The path at which it looks for the account.
- * @property {(name: string) => string} read  The text of one file of the
- *   folder it collected.
+ * @property {(name: string, folder?: string) => string} read  The text
+ *   of one file of the folder it collected. That folder is `FOLDER`
+ *   when not named.
  */
 
 /**
@@ -130,6 +148,8 @@ function eventsRead(day) {
  *   not exist when this is left out.
  * @param {boolean} [setup.examples]  Whether the private folder starts as
  *   a copy of `private.example/`.
+ * @param {Object<string, string>} [setup.firmware]  The firmware table's
+ *   files and their text. It is `FIRMWARE` when left out.
  * @returns {CollectRun}
  */
 function runCollect(setup = {}) {
@@ -142,8 +162,18 @@ function runCollect(setup = {}) {
   const folder = path.join(project, "private");
   const settings = path.join(folder, "collect-usb-ticket-files.conf");
   const account = path.join(folder, "ticket-account.txt");
+  const firmware = path.join(project, "dmi");
+  fs.mkdirSync(firmware, { recursive: true });
+  for (const [name, value] of Object.entries(setup.firmware ?? FIRMWARE)) {
+    fs.writeFileSync(path.join(firmware, name), `${value}\n`);
+  }
+  const script = fs.readFileSync(SCRIPT, "utf8");
+  assert.equal(script.split(DMI_LINE).length, 2, `one line ${DMI_LINE}`);
   fs.mkdirSync(path.join(project, "bin"), { recursive: true });
-  fs.copyFileSync(SCRIPT, path.join(project, "bin", path.basename(SCRIPT)));
+  fs.writeFileSync(
+    path.join(project, COPY.slice("project/".length)),
+    script.replace(DMI_LINE, `DMI_FOLDER="${firmware}"`),
+  );
   if (setup.examples) fs.cpSync(EXAMPLES, folder, { recursive: true });
   const given = [
     [settings, setup.settings],
@@ -162,15 +192,15 @@ function runCollect(setup = {}) {
     saved: sandbox.homeFiles(),
     settings,
     account,
-    read: (name) =>
-      fs.readFileSync(path.join(sandbox.home, FOLDER, name), "utf8"),
+    read: (name, folder = FOLDER) =>
+      fs.readFileSync(path.join(sandbox.home, folder, name), "utf8"),
   };
 }
 
 /**
- * Asserts that a run stopped at its settings file: exit status 1, one
- * line on standard error, and nothing read from the system log or
- * written.
+ * Asserts that a run stopped at its settings file. It exited with status
+ * 1 and printed one line, on standard error. It read nothing from the
+ * system log, and wrote nothing.
  * @param {CollectRun} run  The run.
  * @param {string} reason  The line expected on standard error.
  */
@@ -356,6 +386,47 @@ describe("collect-usb-ticket-files.sh, with a wrong settings file", () => {
     assertRefused(
       run,
       `${run.settings}, line 2, is not a setting this script knows: LOG_SINCE=2026-01-01`,
+    );
+  });
+});
+
+describe("collect-usb-ticket-files.sh, naming the laptop", () => {
+  it("names the maker and the model, as the firmware gives them", () => {
+    const run = runCollect();
+    assert.equal(run.status, 0);
+    assert.ok(
+      run
+        .read("README.txt")
+        .startsWith(
+          "USB FAILURES ON THIS NORTHWIND SYSTEMS TRAILBOOK 14 (tb14)\n\nThese files go with a support ticket.",
+        ),
+      run.read("README.txt"),
+    );
+    assert.match(
+      run.read("system.txt"),
+      /\nMaker: {5}Northwind Systems\nModel: {5}Trailbook 14 \(tb14\)\n/,
+    );
+    assert.ok(run.saved.includes(`${FOLDER}.tar.xz`), run.saved.join());
+    assert.match(
+      run.stdout,
+      /\nDone\. Attach this file to your support ticket:\n/,
+    );
+  });
+
+  it("names its folder after any maker, and says unknown when the firmware does not tell", () => {
+    const odd = runCollect({ firmware: { sys_vendor: "Acme Inc." } });
+    const none = runCollect({ firmware: {} });
+    const folder = (maker) => `${maker}-usb-ticket-2026-03-14-1305`;
+    assert.equal(odd.status, 0);
+    assert.ok(
+      odd.saved.includes(`${folder("acme-inc")}.tar.xz`),
+      odd.saved.join(),
+    );
+    assert.equal(none.status, 0);
+    assert.ok(
+      none
+        .read("README.txt", folder("unknown"))
+        .startsWith("USB FAILURES ON THIS UNKNOWN UNKNOWN (unknown)\n"),
     );
   });
 });

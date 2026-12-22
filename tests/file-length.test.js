@@ -3,18 +3,21 @@
 /**
  * @file tests/file-length.test.js
  * @description That no file of code in this project has more than 500
- *   lines of code, which are the lines that are neither blank nor wholly
- *   a comment. LP Ranger, whose conventions this project follows, holds
- *   its files to that limit with its lint tool. This project has no lint
- *   tool that counts lines, so this test counts them. A file that passes
- *   the limit is split, as `bin/fix-audio.sh` is into the parts it reads
- *   in from `lib/`, and is never compacted to fit. The files checked are
- *   every `.sh` and `.js` file under `bin/`, `lib/` and `tests/`. In a
- *   shell script, a comment line is one whose first character after any
- *   spaces is `#`. In JavaScript, it is one that holds nothing but a
- *   comment: one that starts with two slashes, or one inside a block
- *   comment that opens at the start of a line, unless code follows the
- *   block comment's end on the same line.
+ *   lines of code. This project follows the conventions of LP Ranger,
+ *   another of the owner's projects. That limit is one of them. LP
+ *   Ranger's lint tool holds its files to it. This project has no lint
+ *   tool that counts lines, so this test counts them.
+ *
+ *   The files checked are every `.sh` and `.js` file under `bin/`, `lib/`
+ *   and `tests/`. A line of code is one that is neither blank nor wholly
+ *   a comment. In a shell script, a comment line starts with `#`, after
+ *   any spaces. In JavaScript, a comment line holds nothing but a
+ *   comment. It starts with two slashes, or lies inside a block comment.
+ *   That block comment must open at the start of a line. A line counts as
+ *   code when code follows a block comment's end on it.
+ *
+ *   A file over the limit is split, never compacted to fit.
+ *   `bin/fix-audio.sh`, for one, reads its parts in from `lib/`.
  */
 
 const { describe, it } = require("node:test");

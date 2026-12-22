@@ -2,17 +2,21 @@
 
 /**
  * @file tests/fix-audio-usb-report.test.js
- * @description What `bin/fix-audio.sh` says about USB when the Yeti X
- *   gives no microphone or no sound. The script reads the kernel's
- *   messages from the last three hours and the device manager's list of
- *   USB devices, names the likely fault in one line, then lists each
- *   kind of error with its count and times and the count for each
- *   device. Each test gives the script made-up kernel messages and runs
- *   it with `--log-only`, which prints the same report and restarts
- *   nothing, in a sandbox (`tests/helpers/audio-scene.js`). The shared
- *   list of USB devices has the Yeti X at port 1-6.2.2, a keyboard at
- *   1-6.3.1 and a hub at 2-2. How the script repairs and keeps its log
- *   is in `tests/fix-audio.test.js`.
+ * @description The tests of what `bin/fix-audio.sh` says about USB. The
+ *   script reports on USB when it finds the Yeti X missing or silent.
+ *   The report's first line names the likely fault. Then it lists each
+ *   kind of error with its count and times. Last comes the count of
+ *   errors for each device. It draws on the kernel's messages of the last
+ *   three hours. It also uses the device manager's list of USB devices.
+ *
+ *   Each test gives the script made-up kernel messages. It runs the
+ *   script in a sandbox, through `tests/helpers/audio-scene.js`. It uses
+ *   `--log-only`, which prints the same report and restarts nothing. The
+ *   shared list of USB devices has the Yeti X at port 1-6.2.2. It also
+ *   has a keyboard at 1-6.3.1 and a hub at 2-2.
+ *
+ *   The tests of how the script repairs and keeps its log are in
+ *   `tests/fix-audio.test.js`.
  */
 
 const { describe, it } = require("node:test");
@@ -42,8 +46,10 @@ const STOPPED = [
 ];
 
 /**
- * The report a `--log-only` run prints: its output from the line after
- * the one that says what the Yeti X gives, without the closing line.
+ * The USB report that a `--log-only` run prints in the scene
+ * `NO_MICROPHONE`. It is the run's output after the script says the Yeti
+ * X gives no microphone. The closing line is left out. The test fails
+ * unless the run exits 0 and prints that line.
  * @param {string[]} messages  The kernel's messages.
  * @param {object} [setup]  More of `runAudio`'s setup.
  * @returns {string}
@@ -56,7 +62,7 @@ function report(messages, setup = {}) {
     ...setup,
   });
   assert.equal(run.status, 0);
-  const marker = "From that one it picked up no sound data at all.\n";
+  const marker = "The Yeti X gives the audio services no microphone.\n";
   const start = run.stdout.indexOf(marker);
   assert.notEqual(start, -1, run.stdout);
   return run.stdout
@@ -343,7 +349,7 @@ describe("fix-audio.sh, when it cannot read what the report needs", () => {
           "  - USB devices failed setup commands once, at 11:21:53.",
           "  Errors by device, in the order each first gave one:",
           "    Yeti X (port 1-6.2.2): 1",
-          "A Yeti X muted with its own button, its light red, is also silent.",
+          "A Yeti X muted with a button of its own is also silent.",
           "Nothing was restarted or changed.",
           "",
         ].join("\n"),

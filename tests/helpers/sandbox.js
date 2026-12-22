@@ -2,30 +2,37 @@
 
 /**
  * @file tests/helpers/sandbox.js
- * @description A sandbox in which a test runs one of this project's shell
- *   scripts without letting it reach the laptop's own commands. The
- *   scripts in `bin/` restart the audio services and reset a USB
- *   controller, and a test that did either for real would cut off the
- *   owner's microphones or every USB device.
+ * @description The sandbox in which a test runs one of this project's
+ *   shell scripts. The scripts act on the laptop itself. `fix-audio.sh`
+ *   restarts the audio services, which cuts off the owner's microphones.
+ *   `restore-usb-controller.sh` resets a USB controller, which cuts off
+ *   every USB device. The others read the computer's own state, and write
+ *   into the home folder. A test must do none of this for real.
  *
- *   A sandbox is a folder in the system's temp directory that holds
- *   `stub/`, `real/` and `home/`. `stub/` gets one launcher per stand-in
- *   command: a two-line script, named for the command, that runs
- *   `tests/stand-ins/commands.sh` with the command's name in `PLAYS`.
- *   That file plays the command and appends every call to one file. The
- *   sandbox writes each launcher as runnable itself, so the tests do not
- *   depend on the file modes of this folder's own files. `real/`
- *   gets one link per harmless system tool the script needs, such as
- *   `awk`, taken from a fixed list of system folders and never from the
- *   developer's own `PATH`. `run` starts the script with a `PATH` of
- *   those two folders and nothing else, and with `home/` as its home
- *   folder. A command that is neither a stand-in nor a linked tool is
- *   then not found, so the script fails where a test can see it, and the
- *   script's logs land in `home/`, never in the owner's `~/logs/`.
+ *   A sandbox is a folder in the system's temp directory. Its `stub/`
+ *   folder gets a launcher for each stand-in command, named for the
+ *   command. Each launcher is a two-line script that runs
+ *   `tests/stand-ins/commands.sh`, with the command's name in `PLAYS`.
+ *   That file plays the command, and appends each call to one file.
+ *   `real/` gets a link to each harmless system tool the script needs,
+ *   such as `awk`. Each comes from a fixed list of system folders, never
+ *   from the developer's own `PATH`. The one exception is `node`, which
+ *   reads a settings file. Its link is to the Node.js that runs the
+ *   tests. The system folders may hold an older one. `home/` is the
+ *   script's home folder. So its logs land there, never in the owner's
+ *   `~/logs/`. A settings file the owner keeps there is never read.
  *
- *   The tests of each script in `bin/` use it, which is why it is a
- *   file of its own. Every sandbox is removed when the test process
- *   exits, by one exit hook for them all.
+ *   `run` starts the script with bash, with a `PATH` of `stub/` and
+ *   `real/` alone. A command that is neither a stand-in nor a linked tool
+ *   is then not found. So the script fails where a test can see it.
+ *
+ *   The sandbox writes each launcher as runnable itself. So the tests do
+ *   not depend on the file modes of this folder's own files. One exit
+ *   hook removes every sandbox when the test process exits. It is a file
+ *   of its own because the tests of every script use it.
+ *
+ *   In short, the stand-ins play the commands a test keeps from the
+ *   laptop. Harmless tools run for real, and no other command is found.
  */
 
 const fs = require("node:fs");
@@ -39,12 +46,16 @@ const STAND_IN = path.join(__dirname, "..", "stand-ins", "commands.sh");
 /** The shared fixtures a stand-in answers from when a test wrote none. */
 const FIXTURES = path.join(__dirname, "..", "fixtures");
 
+/** The settings file's path below the home folder. */
+const SETTINGS_FILE = ".config/local-hardware-diagnostic/settings.json";
+
 /** Folders searched, in this order, for a real tool. */
 const SYSTEM_FOLDERS = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 
 /**
- * Commands a sandbox refuses to link for real: each can change the
- * laptop, or reads its devices, its audio services or its system log.
+ * Commands a sandbox refuses to link for real. Each can change the
+ * laptop, or reads its state. That state is its devices, audio services,
+ * system log, power settings or NVIDIA card.
  */
 const NEVER_REAL = new Set([
   "doas",
@@ -52,6 +63,7 @@ const NEVER_REAL = new Set([
   "loginctl",
   "lspci",
   "lsusb",
+  "nvidia-smi",
   "pacat",
   "pacmd",
   "pactl",
@@ -61,6 +73,7 @@ const NEVER_REAL = new Set([
   "pw-link",
   "su",
   "sudo",
+  "system76-power",
   "systemctl",
   "udevadm",
   "wpctl",
@@ -81,15 +94,17 @@ function removeAll() {
 
 /**
  * The path of a real tool, from the first system folder that has it.
+ * For `node`, it is the Node.js that runs the tests instead.
  * @param {string} name  The tool's name, such as `awk`.
  * @returns {string}  The tool's absolute path.
- * @throws {Error} When the name is one a sandbox never runs for real, or
- *   when no system folder has the tool.
+ * @throws {Error} When a sandbox never runs the tool for real, or no
+ *   system folder has it.
  */
 function realPath(name) {
   if (NEVER_REAL.has(name)) {
     throw new Error(`A sandbox never runs ${name} for real.`);
   }
+  if (name === "node") return process.execPath;
   const found = SYSTEM_FOLDERS.map((folder) => path.join(folder, name)).find(
     (candidate) => fs.existsSync(candidate),
   );
@@ -147,10 +162,16 @@ function filesUnder(folder) {
  *   Runs a script with bash. `input` is what the script reads from
  *   standard input, nothing when left out. `env` adds to the variables
  *   the script and the stand-ins see.
- * @property {() => string[]} calls  Every call a stand-in recorded so
- *   far, in order, each as the command's name and its arguments.
+ * @property {() => string[]} calls  Every line the stand-ins recorded so
+ *   far, in order. Most are a call: the command's name and its
+ *   arguments. The stand-in for sudo also records what it was given to
+ *   write.
+ * @property {(settings: object|string) => void} writeSettings  Writes
+ *   the settings file into the home folder, as JSON. A string is
+ *   written as it is.
  * @property {() => string[]} homeFiles  The files the script has left
- *   under its home folder.
+ *   under its home folder. A settings file the test wrote is not among
+ *   them.
  */
 
 /**
@@ -228,10 +249,28 @@ function makeSandbox({ purpose, standIns, realTools }) {
     dir,
     home: box.home,
     write: (name, content) => fs.writeFileSync(path.join(dir, name), content),
+    writeSettings: (settings) => writeSettings(box.home, settings),
     run: (script, args = [], options = {}) => runIn(box, script, args, options),
     calls: () => linesOf(box.callsFile),
-    homeFiles: () => filesUnder(box.home),
+    homeFiles: () =>
+      filesUnder(box.home).filter((file) => file !== SETTINGS_FILE),
   };
 }
 
-module.exports = { makeSandbox };
+/**
+ * Writes the settings file under a home folder.
+ * @param {string} home  The home folder.
+ * @param {object|string} settings  The settings, written as JSON. A
+ *   string is written as it is, as a test of a broken file needs.
+ */
+function writeSettings(home, settings) {
+  const file = path.join(home, SETTINGS_FILE);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const text =
+    typeof settings === "string"
+      ? settings
+      : `${JSON.stringify(settings, null, 2)}\n`;
+  fs.writeFileSync(file, text);
+}
+
+module.exports = { SETTINGS_FILE, makeSandbox };

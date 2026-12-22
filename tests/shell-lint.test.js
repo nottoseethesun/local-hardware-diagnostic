@@ -3,18 +3,22 @@
 /**
  * @file tests/shell-lint.test.js
  * @description That every shell script in this project parses and passes
- *   ShellCheck, the outside lint tool for shell scripts
- *   (<https://www.shellcheck.net/>), with no finding. The scripts in
- *   `bin/`, and the parts of them in `lib/`, are run by hand when the
- *   laptop's USB or audio has failed, which is no moment to meet a
- *   quoting mistake, and the stand-in in `tests/stand-ins/` decides what
- *   every other test sees. Each script is checked twice: `bash -n` reads
- *   it without running it, and `shellcheck` lints it. `.shellcheckrc`
- *   lets ShellCheck follow a script into the parts it reads in, so that
- *   a constant one file declares and another uses counts as used. A
- *   machine without ShellCheck skips the second check and says so; this
- *   project's rule is that it stays clean, so install it before changing
- *   a script.
+ *   ShellCheck with no finding. ShellCheck is an outside lint tool for
+ *   shell scripts (<https://www.shellcheck.net/>). The owner runs the
+ *   scripts in `bin/` by hand, when the laptop has trouble. That is no
+ *   moment to meet a quoting mistake. The parts of them in `lib/` run
+ *   with them. The stand-in in `tests/stand-ins/` is checked too. It
+ *   decides what the tests of the scripts see.
+ *
+ *   The scripts checked are the `.sh` files in `bin/`, `lib/` and
+ *   `tests/stand-ins/`. Each is checked twice: `bash -n` reads it without
+ *   running it, and `shellcheck` lints it. `.shellcheckrc` lets ShellCheck
+ *   follow a script into the parts it reads in. So a constant that one
+ *   file declares and another uses counts as used.
+ *
+ *   A machine without ShellCheck skips the second check, and says so.
+ *   This project's rule is that every script stays clean. So install
+ *   ShellCheck before changing a script.
  */
 
 const { describe, it } = require("node:test");
